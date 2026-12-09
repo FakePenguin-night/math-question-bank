@@ -123,10 +123,12 @@ def test_single_request_returns_tags_when_placement_invalid_and_has_no_database_
         calls.append(payload)
         return SimpleNamespace(json=lambda: {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({
             "compulsory": "未知册", "chapter": "未知章", "knowledge": "", "question_form": "choice",
+            "difficulty": "3.5", "is_error_prone": True, "comprehension_difficulty": 2,
             "knowledge_points": [point()]}, ensure_ascii=False)}}]})
     monkeypatch.setattr(main, "post_chat_completion", post)
     result = main.ai_classify("研究函数$f(x)$。", "", "", db_session, "A")
     assert result["status"] == "success" and result["placement_valid"] is False
     assert result["knowledge_points"][0]["code"] == "demo:function" and len(calls) == 1
+    assert (result["difficulty"], result["is_error_prone"], result["comprehension_difficulty"]) == ("3.5", True, 2)
     assert result["classification_review"]["required"] is True
     assert result["classification_diagnostics"]["usage"] is None

@@ -232,7 +232,7 @@ def test_batch_precheck_exit_keeps_per_card_skip_reasons(classification_script, 
 
 def test_session_preserves_pending_and_confirmed_classification_without_paid_requests(pdf_script):
     question = {
-        'content': '原题', 'answer_markdown': '原版答案', 'question_type': 'single_choice',
+        'content': '原题', 'answer_markdown': '原版答案', 'question_type': 'single_choice', 'difficulty': '3',
         'category_compulsory': '必修一', 'category_chapter': '1. 集合', 'category_knowledge': '',
         'classification_review': {'required': True, 'reason_codes': ['knowledge_not_found'],
                                   'original': {'category_compulsory': '必修一', 'category_chapter': '集合',
@@ -274,7 +274,7 @@ assert.equal(requests.length,0);
 
 def test_session_restores_teacher_confirmation_before_catalogs_finish_loading(pdf_script):
     values = {'category_compulsory': '必修一', 'category_chapter': '1. 集合', 'category_knowledge': ''}
-    question = {'content': '已人工确认分类的恢复题', 'answer_markdown': '', 'question_type': 'single_choice',
+    question = {'content': '已人工确认分类的恢复题', 'answer_markdown': '', 'question_type': 'single_choice', 'difficulty': '3',
                 **values, 'classification_review': {'required': False, 'confirmed_by': 'user',
                     'confirmed_classification': values, 'original': {'category_chapter': '集合'}}}
     saved = {'version': 1, 'phase': 'completed', 'questions': [question], 'baselineQuestions': [question]}

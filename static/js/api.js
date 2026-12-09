@@ -1941,7 +1941,7 @@
         }
 
         function populateMetadataDropdowns() {
-            if (!systemMetadata || !systemMetadata.question_types || !systemMetadata.difficulties) return;
+            if (!Array.isArray(systemMetadata?.question_types)) return;
 
             // 1. Edit Question Type select
             const editQType = document.getElementById('editQType');
@@ -1961,13 +1961,13 @@
             // 2. Edit Difficulty select
             const editDiff = document.getElementById('editDifficulty');
             if (editDiff) {
-                const currentVal = editDiff.value;
+                const currentVal = normalizeQuestionDifficulty(editDiff.value) || editDiff.value;
                 const currentLabel = editDiff.options[editDiff.selectedIndex]?.textContent || '';
                 editDiff.innerHTML = '';
-                systemMetadata.difficulties.forEach(item => {
+                questionDifficultyRatings.forEach(value => {
                     const opt = document.createElement('option');
-                    opt.value = item.value;
-                    opt.textContent = item.label;
+                    opt.value = value;
+                    opt.textContent = getDifficultyText(value);
                     editDiff.appendChild(opt);
                 });
                 setEditorMetadataValue(editDiff, currentVal, currentLabel);
@@ -1987,19 +1987,6 @@
                 filterQType.value = currentVal;
             }
 
-            // 4. Sidebar Filter Difficulty select
-            const filterDiff = document.getElementById('filterDifficulty');
-            if (filterDiff) {
-                const currentVal = filterDiff.value || '';
-                filterDiff.innerHTML = '<option value="">全部难度</option>';
-                systemMetadata.difficulties.forEach(item => {
-                    const opt = document.createElement('option');
-                    opt.value = item.value;
-                    opt.textContent = item.label;
-                    filterDiff.appendChild(opt);
-                });
-                filterDiff.value = currentVal;
-            }
         }
 
         // Keep only a small task receipt in storage. Questions and ZIP bytes stay
@@ -3267,22 +3254,47 @@
         }
         window.getDifficultyColor = getDifficultyColor;
 
-        function getDifficultyBadge(diff) {
-            if (!systemMetadata || !systemMetadata.difficulties || systemMetadata.difficulties.length === 0) {
-                if (diff === 'easy_error') return '<span class="text-[9px] font-bold text-green-600 bg-green-50 px-1.5 py-0.5 rounded">易错</span>';
-                if (diff === 'normal') return '<span class="text-[9px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">常规</span>';
-                if (diff === 'challenge') return '<span class="text-[9px] font-bold text-red-600 bg-red-50 px-1.5 py-0.5 rounded">挑战</span>';
-                if (diff === 'qiangji') return '<span class="text-[9px] font-bold text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded">强基</span>';
-                return '<span class="text-[9px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">未定</span>';
-            }
-            const found = systemMetadata.difficulties.find(d => d.value === diff);
-            if (found) {
-                // Strip emojis (symbols) from label to keep badge clean and neat
-                const cleanLabel = String(found.label || '').replace(/[\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD00-\uDFFF]/g, '').trim();
-                const colorClass = MathBankSafe.safeClassList(found.color, 'text-slate-600 bg-slate-100');
-                return `<span class="text-[9px] font-bold ${colorClass} px-1.5 py-0.5 rounded">${MathBankSafe.escapeText(cleanLabel)}</span>`;
-            }
-            return `<span class="text-[9px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">${MathBankSafe.escapeText(diff)}</span>`;
+        const questionDifficultyRatings = ['1', '2', '3', '3.5', '4', '4.5', '5'];
+        const legacyQuestionRatings = new Map([
+            ['easy', '1'], ['normal', '3'], ['medium', '3'], ['easy_error', '3'],
+            ['hard', '4.5'], ['challenge', '5'], ['qiangji', '5']
+        ]);
+        function normalizeQuestionDifficulty(value) {
+            const raw = String(value ?? '').trim().replace(/\.0$/, '');
+            return questionDifficultyRatings.includes(raw) ? raw : legacyQuestionRatings.get(raw) || '';
+        }
+
+        function questionIsErrorProne(question) {
+            return Object.hasOwn(question, 'is_error_prone')
+                ? question.is_error_prone === true : question.difficulty === 'easy_error';
+        }
+
+        function getDifficultyBadge(diff, marked) {
+            const color = getDifficultyColor(normalizeQuestionDifficulty(diff));
+            return `<span class="text-[9px] font-bold ${color} px-1.5 py-0.5 rounded">${getDifficultyText(diff)}</span>`
+                + (marked ? '<span class="text-[9px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">易错</span>' : '');
+        }
+        window.getDifficultyBadge = getDifficultyBadge;
+
+        function readRatingExtras(isErrorProne, comprehensionInput) {
+            return {
+                is_error_prone: isErrorProne ? true : null,
+                comprehension_difficulty: Number(comprehensionInput?.value) || null
+            };
+        }
+        function appendQuestionRatingExtras(form, extras) {
+            form.append('is_error_prone', extras.is_error_prone ? 'true' : 'unset');
+            form.append('comprehension_difficulty', extras.comprehension_difficulty ?? 'unset');
+        }
+
+        function readEditorRatingExtras() {
+            return readRatingExtras(document.getElementById('editErrorProne').value === 'true', document.getElementById('editComprehension'));
+        }
+        function restoreEditorRatings(question = {difficulty: '3'}) {
+            const raw = question.difficulty || '';
+            setEditorMetadataValue(document.getElementById('editDifficulty'), normalizeQuestionDifficulty(raw) || raw, '待评级');
+            document.getElementById('editErrorProne').value = questionIsErrorProne(question) ? 'true' : 'unset';
+            document.getElementById('editComprehension').value = question.comprehension_difficulty || 'unset';
         }
 
         function getTypeText(type) {
@@ -3297,16 +3309,11 @@
             return found ? found.label : type;
         }
 
-        function getDifficultyText(val) {
-            if (!systemMetadata || !systemMetadata.difficulties || systemMetadata.difficulties.length === 0) {
-                if (val === 'easy_error') return '易错题';
-                if (val === 'normal') return '常规题';
-                if (val === 'challenge') return '挑战题';
-                if (val === 'qiangji') return '强基题';
-                return '未定';
-            }
-            const found = systemMetadata.difficulties.find(d => d.value === val);
-            return found ? found.label : val;
+        function getDifficultyText(value) {
+            const rating = normalizeQuestionDifficulty(value);
+            if (!rating) return '待评级';
+            const count = Number(rating);
+            return `${'★'.repeat(Math.floor(count))}${Number.isInteger(count) ? '' : '☆'} (${rating})`;
         }
 
         // Tab Switching for 3-in-1 workflow

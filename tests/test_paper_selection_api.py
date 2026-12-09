@@ -75,6 +75,33 @@ def test_ai_and_manual_selection_share_keyword_rules(client, db_session, monkeyp
     assert select(client, prompt='选1道题', search_rules={'unexpected': 'object'}).status_code == 400
 
 
+def test_ai_and_library_share_rating_ranges_error_mark_and_source(client, db_session, monkeypatch):
+    rows = [
+        Question(content='合格候选', difficulty='3.5', comprehension_difficulty=2, source='新卷甲'),
+        Question(content='超出综合难度', difficulty='4.5', comprehension_difficulty=2, source='新卷乙'),
+        Question(content='超出理解难度', difficulty='3.5', comprehension_difficulty=3, source='新卷乙'),
+        Question(content='尚未标注理解难度', difficulty='3', source='新卷乙'),
+        Question(content='已标记易错', difficulty='3', comprehension_difficulty=2, is_error_prone=True, source='新卷乙'),
+        Question(content='来源不符合', difficulty='3', comprehension_difficulty=2, source='旧卷'),
+    ]
+    db_session.add_all(rows)
+    db_session.commit()
+    valid_id = rows[0].id
+    calls = mock_model(monkeypatch, [rows[1].id, valid_id])
+    filters = dict(difficulty_min='3', difficulty_max='3.5', comprehension_difficulty_max='2',
+                   source='新卷', is_error_prone=False)
+    listed = client.get('/api/questions', params=filters)
+    selected = select(client, prompt='选2道题', **filters)
+    assert selected.status_code == 200, selected.text
+    assert [row['id'] for row in listed.json()] == [valid_id]
+    assert [row['id'] for row in selected.json()['data']] == [valid_id]
+    assert len(calls) == 1
+    candidate_json = calls[0][0]['messages'][1]['content'].split('【候选试题池】:\n', 1)[1]
+    assert [row['id'] for row in json.loads(candidate_json)] == [valid_id]
+    assert select(client, prompt='选1道题', difficulty_min='4', difficulty_max='3').status_code == 400
+    assert select(client, prompt='选1道题', comprehension_difficulty_max='6').status_code == 400
+
+
 def test_old_matching_question_is_retrieved_before_latest_35(client, db_session):
     target = add(db_session, '函数目标题')
     for index in range(45):
@@ -190,5 +217,5 @@ def test_candidate_stems_keep_tail_and_mark_unseen_images_and_no_claimed_verific
     assert item['has_image_reference'] and not item['image_pixels_provided']
     system, user = build_paper_selection_prompts('函数复习', 1, [item], False,
         reference_context={'enabled':False}, selection_plan={'type_counts':{}})
-    assert 'easy_error表示易错' in system and '不宣称已演算核验答案' in system
+    assert 'is_error_prone 是易错标记' in system and '不宣称已演算核验答案' in system
     assert '库内真题参考' in user

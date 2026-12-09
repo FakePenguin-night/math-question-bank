@@ -132,7 +132,7 @@ def test_export_streams_bounded_batches_and_preserves_complete_v1_bytes(export_l
         assert by_id[1]["question_references"][0]["target_question_id"] == 257
         assert by_id[257]["question_references"][0]["target_question_id"] == 1
         assert all(by_id[qid]["question_references"][0]["status"] == "resolved" for qid in (1, 257))
-    assert transfer.inspect_library_zip(output) == {"question_count": 257, "image_count": 2, "format_version": 1}
+    assert transfer.inspect_library_zip(output) == {"question_count": 257, "image_count": 2, "format_version": transfer.FORMAT_VERSION}
 
 
 def test_source_filtered_export_freezes_ascending_ids_before_streaming(export_library, tmp_path):

@@ -15,6 +15,7 @@ def run_summary_script(assertions: str) -> None:
     chip_end = source.index("function readQuestionSearchRows(", chip_start)
     start = source.index("        function renderBankFilterConditions(")
     end = source.index("        function clearBankFilters()", start)
+    ranges = source[source.index("const bankRatingRanges ="):source.index("function switchSidebarTab(")]
     toggle_start = source.index("        function fitBankFilterPopover(", end)
     toggle_end = source.index("        function showBankDetail()", toggle_start)
     setup = r"""
@@ -34,6 +35,7 @@ class Element {
     this.id = id; this.tagName = tagName; this.value = value;
     this.attributes = {}; this.classList = new Classes(); this.childNodes = [];
     this.listeners = {}; this.events = []; this.hidden = false;
+    this.options = [];
   }
   get selectedOptions() { return [{textContent: this.value}]; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
@@ -46,7 +48,8 @@ const ids = ['bankFilterConditions', 'clearBankFiltersBtn', 'bankFilterFields', 
   'bankWorkspaceSection', 'clearFilterSourceBtn'];
 const nodes = Object.fromEntries(ids.map(id => [id, new Element(id)]));
 for (const [id, value] of Object.entries({filterCompulsory:'必修一', filterChapter:'1. 集合',
-  filterKnowledge:'1.2 集合间的基本关系', filterType:'单选题', filterDifficulty:'', filterSource:''})) {
+  filterKnowledge:'1.2 集合间的基本关系', filterType:'单选题', filterSource:'',
+  filterDifficultyMin:'', filterDifficultyMax:'', filterComprehensionMin:'', filterComprehensionMax:''})) {
   nodes[id] = new Element(id, id === 'filterSource' ? 'INPUT' : 'SELECT', value);
 }
 const toggle = new Element('toggle', 'BUTTON');
@@ -75,7 +78,7 @@ const summary = nodes.bankFilterConditions;
     node = shutil.which("node")
     assert node, "Node.js is required for the frontend executable regression"
     result = subprocess.run(
-        [node, "-e", setup + source[chip_start:chip_end] + source[start:end] + source[toggle_start:toggle_end] + assertions],
+        [node, "-e", setup + ranges + source[chip_start:chip_end] + source[start:end] + source[toggle_start:toggle_end] + assertions],
         cwd=ROOT,
         capture_output=True,
         text=True,

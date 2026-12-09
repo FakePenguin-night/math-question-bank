@@ -169,7 +169,7 @@
             const papers = Array.isArray(paperPayload.data) ? paperPayload.data : [];
             const monthlyAdds = monthAdditionCount(stats.daily_adds);
             setText('dashboardQuestionTotal', formatCount(stats.total_count));
-            setText('dashboardQuestionTotalMeta', `当前本地题库 · ${formatCount(stats.normal_count)} 道常规题`);
+            setText('dashboardQuestionTotalMeta', `当前本地题库 · ${formatCount(stats.normal_count)} 道 3 星题`);
             setText('dashboardReviewCount', formatCount(stats.easy_error_count));
             setText('dashboardReviewMeta', '按题目属性统计');
             setText('dashboardPaperCount', formatCount(papers.length));

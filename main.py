@@ -35,7 +35,7 @@ IS_TESTING = "pytest" in sys.modules or any("pytest" in arg for arg in sys.argv)
 if not IS_TESTING:
     check_startup_storage()
 
-from typing import List, Optional
+from typing import Annotated, List, Literal, Optional
 from PIL import Image
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks, Request, Response, Header, Query
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, StreamingResponse
@@ -43,7 +43,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
 from sqlalchemy.orm import Session, selectinload
-from sqlalchemy import and_
+from sqlalchemy import and_, func
 from dotenv import load_dotenv
 from mathbank.paths import ENV_FILE
 
@@ -52,6 +52,10 @@ load_dotenv(ENV_FILE)
 from mathbank.ai_timeouts import AI_REQUEST_TIMEOUT_SECONDS
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS
 from mathbank.processing_limits import LIMITS, public_processing_limits
+from mathbank.question_difficulty import (
+    RATINGS, apply_difficulty_filter, canonical_rating, normalize_import_ratings,
+    apply_rating_range_filters, optional_comprehension, optional_error_prone, rating_options,
+)
 from mathbank.classification_policy import resolve_classification_policy, public_classification_policy
 
 from mathbank.database import (
@@ -3061,6 +3065,14 @@ def list_questions(
     qtype: str = None,
     question_type: str = None,
     difficulty: str = None,
+    difficulty_mode: Optional[Literal["at_most", "at_least"]] = None,
+    difficulty_min: Optional[str] = None,
+    difficulty_max: Optional[str] = None,
+    is_error_prone: Optional[bool] = None,
+    comprehension_difficulty: Annotated[Optional[int], Query(ge=1, le=5)] = None,
+    comprehension_difficulty_mode: Optional[Literal["at_most", "at_least"]] = None,
+    comprehension_difficulty_min: Annotated[Optional[int], Query(ge=1, le=5)] = None,
+    comprehension_difficulty_max: Annotated[Optional[int], Query(ge=1, le=5)] = None,
     source: str = None,
     page: Optional[int] = None,
     page_size: int = 20,
@@ -3115,8 +3127,31 @@ def list_questions(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if type_val:
             query = query.filter(Question.question_type == type_val)
-        if difficulty:
-            query = query.filter(Question.difficulty == difficulty)
+        if difficulty_mode:
+            rating = canonical_rating(difficulty)
+            if rating is None:
+                raise HTTPException(status_code=422, detail="请选择有效的综合难度作为筛选边界。")
+            boundary = RATINGS.index(rating)
+            ratings = RATINGS[:boundary + 1] if difficulty_mode == "at_most" else RATINGS[boundary:]
+            query = query.filter(Question.difficulty.in_(ratings))
+        else:
+            query = apply_difficulty_filter(query, Question, difficulty)
+        try:
+            query = apply_rating_range_filters(
+                query, Question, difficulty_min=difficulty_min, difficulty_max=difficulty_max,
+                comprehension_difficulty_min=comprehension_difficulty_min,
+                comprehension_difficulty_max=comprehension_difficulty_max, is_error_prone=is_error_prone,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if comprehension_difficulty_mode and comprehension_difficulty is None:
+            raise HTTPException(status_code=422, detail="请选择有效的题目理解难度作为筛选边界。")
+        if comprehension_difficulty_mode == "at_most":
+            query = query.filter(Question.comprehension_difficulty <= comprehension_difficulty)
+        elif comprehension_difficulty_mode == "at_least":
+            query = query.filter(Question.comprehension_difficulty >= comprehension_difficulty)
+        elif comprehension_difficulty is not None:
+            query = query.filter(Question.comprehension_difficulty == comprehension_difficulty)
         if source:
             query = query.filter(Question.source.like(f"%{source}%"))
 
@@ -3839,6 +3874,8 @@ def create_question(
     knowledge_points: Optional[str] = Form(None),
     expected_version_code: Optional[str] = Form(None),
     difficulty: str = Form(...),
+    is_error_prone: Optional[str] = Form(None),
+    comprehension_difficulty: Optional[str] = Form(None),
     source: str = Form(""),
     answer_markdown: str = Form(""),
     review: str = Form(""),
@@ -3866,10 +3903,17 @@ def create_question(
     duplicate_warning = ""
     project_digest = None
     try:
+        rating = canonical_rating(difficulty)
+        if rating is None:
+            raise ValueError("请选择有效的综合难度。")
+        marked = optional_error_prone(
+            True if is_error_prone is None and difficulty == "easy_error" else is_error_prone
+        )
+        comprehension = optional_comprehension(comprehension_difficulty)
         project_digest, existing_question_id = prepare_project_import(db, DOCUMENT_PROJECTS,
             import_project_id, import_card_id, import_draft_revision, {
                 "content":content,"answer_markdown":answer_markdown,"question_type":question_type,
-                "difficulty":difficulty,"source":source,"review":review,"image_paths":image_paths,
+                "difficulty":difficulty,"is_error_prone":marked,"comprehension_difficulty":comprehension,"source":source,"review":review,"image_paths":image_paths,
                 "category_compulsory":category_compulsory,"category_chapter":category_chapter,
                 "category_knowledge":category_knowledge,"tikz_code":tikz_code,
                 "tikz_reference_image_path":tikz_reference_image_path,"content_tikz_assets":content_tikz_assets,
@@ -3928,7 +3972,9 @@ def create_question(
             category_compulsory=category_compulsory,
             category_chapter=category_chapter,
             category_knowledge=category_knowledge,
-            difficulty=difficulty,
+            difficulty=rating,
+            is_error_prone=marked,
+            comprehension_difficulty=comprehension,
             source=source,
             answer_markdown=answer_markdown,
             review=review,
@@ -4072,6 +4118,8 @@ def update_question(
     knowledge_points: Optional[str] = Form(None),
     expected_version_code: Optional[str] = Form(None),
     difficulty: str = Form(...),
+    is_error_prone: Optional[str] = Form(None),
+    comprehension_difficulty: Optional[str] = Form(None),
     source: str = Form(""),
     answer_markdown: str = Form(""),
     review: str = Form(""),
@@ -4100,6 +4148,17 @@ def update_question(
     duplicate_warning = ""
     old_images = list(db_question.image_paths)
     try:
+        rating = canonical_rating(difficulty)
+        if rating is None and difficulty != db_question.difficulty:
+            raise ValueError("请选择有效的综合难度。")
+        marked = (
+            optional_error_prone(is_error_prone) if is_error_prone is not None
+            else (True if difficulty == "easy_error" else db_question.is_error_prone)
+        )
+        comprehension = (
+            optional_comprehension(comprehension_difficulty) if comprehension_difficulty is not None
+            else db_question.comprehension_difficulty
+        )
         parsed_sub_knowledge = normalize_sub_knowledge(sub_knowledge) if sub_knowledge is not None else None
         parsed_knowledge_points = (
             normalize_question_points(json.loads(knowledge_points), db)
@@ -4151,7 +4210,9 @@ def update_question(
         db_question.category_compulsory = category_compulsory
         db_question.category_chapter = category_chapter
         db_question.category_knowledge = category_knowledge
-        db_question.difficulty = difficulty
+        db_question.difficulty = rating or db_question.difficulty
+        db_question.is_error_prone = marked
+        db_question.comprehension_difficulty = comprehension
         db_question.source = source
         db_question.answer_markdown = answer_markdown
         db_question.review = review
@@ -4561,13 +4622,10 @@ def load_or_init_metadata():
                 loaded = json.load(f)
                 # Verify schema
                 if isinstance(loaded, dict) and "question_types" in loaded and "difficulties" in loaded and "curriculum" in loaded:
-                    # Self-heal metadata file (e.g. add 常规题, update simplified book names)
-                    modified = False
-                    has_normal = any(d.get("value") == "normal" for d in loaded.get("difficulties", []))
-                    if not has_normal:
-                        loaded["difficulties"].insert(1, {"value": "normal", "label": "常规题", "color": "text-blue-600 bg-blue-50 border-blue-200"})
-                        modified = True
-                        
+                    difficulties = rating_options()
+                    modified = loaded.get("difficulties") != difficulties
+                    loaded["difficulties"] = difficulties
+
                     curriculum = loaded.get("curriculum", {})
                     mappings = {
                         "选择性必修一": "选修一",
@@ -4591,7 +4649,7 @@ def load_or_init_metadata():
                                 METADATA_FILE,
                                 json.dumps(loaded, ensure_ascii=False, indent=2),
                             )
-                            print(f"[Metadata Self-Heal] Upgraded {METADATA_FILE} with simplified book names and normal difficulty.")
+                            print(f"[Metadata Self-Heal] Upgraded {METADATA_FILE} with canonical question ratings and book names.")
                         except Exception as e:
                             print(f"[Metadata Self-Heal Error] Failed to write updated metadata: {e}")
                     
@@ -4713,7 +4771,7 @@ def _save_metadata_config(payload: dict, background_tasks: BackgroundTasks, db: 
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # Newly saved customizations retain their identity even after chapter
     # titles are edited.  Existing files without it remain readable as before.
-    payload = {**payload, "curriculum_version": target_version}
+    payload = {**payload, "curriculum_version": target_version, "difficulties": rating_options()}
         
     old_metadata = METADATA_CACHE
     metadata_path = Path(METADATA_FILE)
@@ -4835,10 +4893,15 @@ def _save_metadata_config(payload: dict, background_tasks: BackgroundTasks, db: 
 def get_db_stats(db: Session = Depends(get_db)):
     try:
         total = db.query(Question).count()
-        normal = db.query(Question).filter(Question.difficulty == "normal").count()
-        easy_error = db.query(Question).filter(Question.difficulty == "easy_error").count()
-        challenge = db.query(Question).filter(Question.difficulty == "challenge").count()
-        qiangji = db.query(Question).filter(Question.difficulty == "qiangji").count()
+        difficulty_counts = dict.fromkeys(RATINGS, 0)
+        unrated_count = 0
+        for value, count in db.query(Question.difficulty, func.count()).group_by(Question.difficulty):
+            rating = canonical_rating(value)
+            if rating is None:
+                unrated_count += count
+            else:
+                difficulty_counts[rating] += count
+        easy_error = db.query(Question).filter(Question.is_error_prone.is_(True)).count()
         
         # Cascaded Stage & Chapter Counts
         rows = db.query(
@@ -4885,10 +4948,12 @@ def get_db_stats(db: Session = Depends(get_db)):
         return {
             "status": "success",
             "total_count": total,
-            "normal_count": normal,
+            "normal_count": difficulty_counts["3"],
             "easy_error_count": easy_error,
-            "challenge_count": challenge,
-            "qiangji_count": qiangji,
+            "challenge_count": difficulty_counts["4.5"],
+            "qiangji_count": difficulty_counts["5"],
+            "difficulty_counts": difficulty_counts,
+            "unrated_count": unrated_count,
             "compulsory_chapter_counts": sorted_comp_chap_stats,
             "daily_adds": daily_adds
         }
@@ -5004,6 +5069,7 @@ def ai_classify(content: str = Form(...), answer_markdown: str = Form(""),
         )
             
         result, usage = parse_classification_response(response.json())
+        normalize_import_ratings(result)
         if "knowledge_points" in result:
             question_input["knowledge_points"] = result["knowledge_points"]
         annotate_ai_knowledge_points(question_input, knowledge_catalog,
@@ -5034,6 +5100,9 @@ def ai_classify(content: str = Form(...), answer_markdown: str = Form(""),
                 "chapter": chapter,
                 "knowledge": knowledge,
                 "question_form": question_form,
+                "difficulty": result["difficulty"],
+                "is_error_prone": result["is_error_prone"],
+                "comprehension_difficulty": result["comprehension_difficulty"],
                 "question_form_source": question_form_source,
                 "knowledge_points": question_input["knowledge_points"],
                 "knowledge_point_warnings": question_input["knowledge_point_warnings"] + input_warnings,
@@ -5268,6 +5337,8 @@ def parse_paper_text_internal(
 
 def validate_import_knowledge(questions: list[dict], curriculum: dict, *, diagnostics=None) -> None:
     """Preserve imported source bodies while flagging uncertain placement."""
+    for question in questions:
+        normalize_import_ratings(question)
     normalize_import_classifications(questions, curriculum, diagnostics)
 
 
@@ -6023,7 +6094,7 @@ def ai_select_paper(payload: dict, db: Session = Depends(get_db)):
         # Mentions of a topic within a whole-paper blueprint ("其中3题导数")
         # describe coverage, rather than restricting every candidate to it.
         scope_topics = [] if re.search(r"整卷|全卷|高考卷|仿真卷|其中", prompt) else request["topics"]
-        for field in ("compulsory", "chapter", "knowledge", "difficulty", "keyword", "question_type"):
+        for field in ("compulsory", "chapter", "knowledge", "difficulty", "keyword", "question_type", "source"):
             if not isinstance(payload.get(field, ""), str):
                 raise ValueError("组卷筛选条件须为文字。")
         reference_mode = payload.get("reference_mode", "recent_gaokao")
@@ -6039,8 +6110,15 @@ def ai_select_paper(payload: dict, db: Session = Depends(get_db)):
             query = query.filter(Question.question_type.in_(request["question_types"]))
         if request.get("excluded_question_types"):
             query = query.filter(~Question.question_type.in_(request["excluded_question_types"]))
-        if payload.get("difficulty"):
-            query = query.filter(Question.difficulty == payload["difficulty"])
+        query = apply_difficulty_filter(query, Question, payload.get("difficulty"))
+        query = apply_rating_range_filters(
+            query, Question, difficulty_min=payload.get("difficulty_min"), difficulty_max=payload.get("difficulty_max"),
+            comprehension_difficulty_min=payload.get("comprehension_difficulty_min"),
+            comprehension_difficulty_max=payload.get("comprehension_difficulty_max"),
+            is_error_prone=payload.get("is_error_prone"),
+        )
+        if payload.get("source"):
+            query = query.filter(Question.source.like(f"%{payload['source']}%"))
         raw_include_sub = payload.get("include_sub_knowledge", False)
         include_sub = raw_include_sub is True or str(raw_include_sub).lower() in {"true", "1"}
         sub_paths = normalize_sub_knowledge(payload.get("sub_knowledge", []))
@@ -6420,6 +6498,7 @@ def post_process_pdf_parsed_questions(parsed_questions: list, paper_title: str, 
     knowledge_catalog = (load_ai_knowledge_catalog() if any(
         not hasattr(question.get("knowledge_points"), "catalog") for question in parsed_questions) else [])
     for question in parsed_questions:
+        normalize_import_ratings(question)
         if "knowledge_points" in question:
             annotate_ai_knowledge_points(question, knowledge_catalog)
     return parsed_questions

@@ -10,6 +10,7 @@ from functools import lru_cache
 import json
 
 from mathbank.paths import CURRICULUMS_DIR
+from mathbank.question_difficulty import rating_options
 
 
 CURRICULUM_NAMES = {
@@ -28,28 +29,7 @@ DEFAULT_QUESTION_TYPES = [
     {"value": "detailed_answer", "label": "解答题"},
 ]
 
-DEFAULT_DIFFICULTIES = [
-    {
-        "value": "easy_error",
-        "label": "易错题",
-        "color": "text-green-600 bg-green-50 border-green-200",
-    },
-    {
-        "value": "normal",
-        "label": "常规题",
-        "color": "text-blue-600 bg-blue-50 border-blue-200",
-    },
-    {
-        "value": "challenge",
-        "label": "挑战题",
-        "color": "text-red-600 bg-red-50 border-red-200",
-    },
-    {
-        "value": "qiangji",
-        "label": "强基题",
-        "color": "text-purple-600 bg-purple-50 border-purple-200",
-    },
-]
+DEFAULT_DIFFICULTIES = rating_options()
 
 
 def normalize_version_code(version: str) -> str:

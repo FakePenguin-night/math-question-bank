@@ -26,6 +26,8 @@ def review_script():
 
     shipped = "\n".join([
         FRONTEND_TIMEOUTS,
+        api_source[api_source.index("const questionDifficultyRatings"):api_source.index("function getTypeText")],
+        api_source[api_source.index("function getDifficultyText"):api_source.index("// Tab Switching")],
         api_source[api_source.index("const KnowledgePointState ="):api_source.index("// Global variables")],
         editor_source[editor_source.index("function knowledgePointNode"):editor_source.index("function currentKnowledgePointLocation")],
         api_source[api_source.index("function safeImageUrl(value)"):api_source.index("function sanitizeRichHtml(value)")],
@@ -146,6 +148,10 @@ function pendingQuestion() {
 }
 function show(questions) {
   replaceParsedQuestions(questions); renderParsedQuestionsList(questions);
+  questions.forEach((q, i) => {
+    document.getElementById(`parsed-card-${i}`).querySelector('.card-difficulty').value =
+      normalizeQuestionDifficulty(q.difficulty ?? '3');
+  });
   requests.length = 0; logs.length = 0; toasts.length = 0;
   return document.getElementById('parsed-card-0');
 }

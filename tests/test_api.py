@@ -169,7 +169,7 @@ def test_api_questions_crud(client):
     updated_q = res_data_update["question"]
     assert updated_q["id"] == question_id
     assert updated_q["content"] == "更新后的API题目干"
-    assert updated_q["difficulty"] == "challenge"
+    assert updated_q["difficulty"] == "5"
     assert updated_q["figure_align"] == "bottom_left"
     assert updated_q["figure_align_custom"] is True
     assert updated_q["figure_size"] == "large"

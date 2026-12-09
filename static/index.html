@@ -421,12 +421,11 @@
                                     <option value="detailed_answer">解答题</option>
                                 </select>
                             </label>
-                            <label>难度
-                                <select id="filterDifficulty" aria-label="难度" class="glass-select text-xs px-2.5 py-2.5 rounded-xl">
-                                    <option value="">所有级别</option>
-                                    <option value="easy_error">易错题</option>
-                                    <option value="challenge">挑战题</option>
-                                    <option value="qiangji">强基题</option>
+                            <label>易错题
+                                <select id="filterErrorProne" class="glass-select text-xs px-2.5 py-2.5 rounded-xl">
+                                    <option value="">全部题目</option>
+                                    <option value="true">易错题</option>
+                                    <option value="false">未标记易错</option>
                                 </select>
                             </label>
 
@@ -447,6 +446,30 @@
                                     <!-- Options will be injected here -->
                                 </div>
                             </div>
+                            <fieldset class="question-rating-range">
+                                <legend>综合难度</legend>
+                                <div>
+                                    <select id="filterDifficultyMin" aria-label="综合难度下限" class="glass-select">
+                                        <option value="">下限不限</option>
+                                    </select>
+                                    <span aria-hidden="true">至</span>
+                                    <select id="filterDifficultyMax" aria-label="综合难度上限" class="glass-select">
+                                        <option value="">上限不限</option>
+                                    </select>
+                                </div>
+                            </fieldset>
+                            <fieldset class="question-rating-range">
+                                <legend>题目理解难度</legend>
+                                <div>
+                                    <select id="filterComprehensionMin" aria-label="题目理解难度下限" class="glass-select">
+                                        <option value="">下限不限</option>
+                                    </select>
+                                    <span aria-hidden="true">至</span>
+                                    <select id="filterComprehensionMax" aria-label="题目理解难度上限" class="glass-select">
+                                        <option value="">上限不限</option>
+                                    </select>
+                                </div>
+                            </fieldset>
                             <div id="bankKnowledgePointPicker" class="mb-knowledge-point-field"></div>
                         </div>
                         <div class="bank-keyword-filters" role="group" aria-labelledby="bankKeywordHeading">
@@ -592,11 +615,33 @@
                             </select>
                         </div>
                         <div>
-                            <label for="editDifficulty" class="block text-[11px] font-medium text-slate-500 mb-1">难度</label>
+                            <label for="editDifficulty" class="block text-[11px] font-medium text-slate-500 mb-1">综合难度</label>
                             <select id="editDifficulty" class="glass-select w-full px-2.5 text-xs rounded-xl">
-                                <option value="easy_error">易错题</option>
-                                <option value="challenge">挑战题</option>
-                                <option value="qiangji">强基题</option>
+                                <option value="1">★ 1</option>
+                                <option value="2">★★ 2</option>
+                                <option value="3" selected>★★★ 3</option>
+                                <option value="3.5">★★★☆ 3.5</option>
+                                <option value="4">★★★★ 4</option>
+                                <option value="4.5">★★★★☆ 4.5</option>
+                                <option value="5">★★★★★ 5</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="editErrorProne" class="block text-[11px] font-medium text-slate-500 mb-1">易错题</label>
+                            <select id="editErrorProne" class="glass-select w-full px-2.5 text-xs rounded-xl">
+                                <option value="unset">留空</option>
+                                <option value="true">易错</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="editComprehension" class="block text-[11px] font-medium text-slate-500 mb-1">题目理解难度</label>
+                            <select id="editComprehension" class="glass-select w-full px-2.5 text-xs rounded-xl">
+                                <option value="unset">留空</option>
+                                <option value="1">1</option>
+                                <option value="2">2</option>
+                                <option value="3">3</option>
+                                <option value="4">4</option>
+                                <option value="5">5</option>
                             </select>
                         </div>
                         <div>
@@ -1088,7 +1133,7 @@
                     <!-- Question Body inside Document -->
                     <div class="bank-document-body p-6 flex-1 space-y-6">
                         <!-- Badges -->
-                        <div class="flex flex-wrap gap-1.5" id="paperBadges">
+                        <div class="flex flex-wrap items-center gap-1.5" id="paperBadges">
                             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">题型：未定</span>
                             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">难度：未定</span>
                         </div>
@@ -1363,6 +1408,7 @@
                                 <span class="text-[10px] uppercase font-bold text-brand-600 tracking-wider flex items-center"><i class="fa-solid fa-tags mr-1.5 text-indigo-500"></i>题型识别：</span>
                                 <span id="recQuestionFormSource" class="text-[10px] text-slate-500 font-medium">AI 建议</span>
                             </div>
+                            <p id="recRatingSuggestion" class="text-xs text-slate-600 mt-2" aria-live="polite"></p>
                             <span id="recQuestionForm" class="inline-flex bg-indigo-100 text-indigo-800 px-2.5 py-1 rounded-lg text-[11px] font-bold">待识别</span>
                             <div id="choiceTypeConfirm" class="hidden space-y-2" role="radiogroup" aria-label="确认选择题类型">
                                 <p class="text-[11px] text-amber-700 font-medium"><i class="fa-solid fa-circle-info mr-1"></i>应用全部分类前，请确认单选或多选；只应用知识点可跳过。</p>
@@ -1697,7 +1743,7 @@
                     <div class="bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 rounded-xl p-3 text-[10px] text-amber-800 dark:text-amber-300 space-y-1">
                         <p class="font-bold flex items-center space-x-1"><i class="fa-solid fa-circle-info"></i><span>配置说明：</span></p>
                         <p>1. <strong>question_types</strong>: 题型列表。例如：<code>{"value": "single_choice", "label": "单选题"}</code>。</p>
-                        <p>2. <strong>difficulties</strong>: 难度等级列表。必须包含 value, label 和 color 属性。color 使用 Tailwind CSS 类名控制徽章样式。</p>
+                        <p>2. <strong>difficulties</strong>: 综合难度由系统统一提供七个星级选项。</p>
                         <p>3. <strong>curriculum</strong>: 树状大纲目录结构。格式为：<code>"学段名称": {"章节名称": ["知识点/小节1", "知识点/小节2"]}</code>。修改并保存后，AI 智能分类与试卷智能拆解将立刻感知并应用新大纲！</p>
                         <p>4. <strong>curriculum_version</strong>: 当前教材版本编码（A 人教A、B 人教B、S 苏教、H 沪教、N 北师大、X 湘教）。编辑目录名称时保留此项；切换教材请载入对应预设。</p>
                     </div>
@@ -1978,8 +2024,7 @@
 
             <!-- Modal Content (Scrollable) -->
             <div class="overflow-y-auto flex-1 py-4 space-y-5 pr-1">
-                <!-- 1. Stats Counter Cards (5 Columns Layout) -->
-                <div class="grid grid-cols-5 gap-3.5">
+                <div class="grid grid-cols-2 gap-3.5">
                     <!-- Total Count Card -->
                     <div class="bg-indigo-50/80 border border-indigo-200/60 dark:bg-indigo-500/10 dark:border-indigo-500/25 rounded-xl p-3.5 flex items-center justify-between shadow-sm relative overflow-hidden group">
                         <div class="space-y-1 z-10">
@@ -1987,15 +2032,6 @@
                             <h2 class="text-2xl font-black text-indigo-950 dark:text-indigo-200 font-mono" id="statsTotalCount">0</h2>
                         </div>
                         <i class="fa-solid fa-database text-3xl text-indigo-500/20 dark:text-indigo-400/30 absolute right-3 group-hover:scale-110 transition-transform duration-300 z-0"></i>
-                    </div>
-
-                    <!-- Normal Count Card (常规题) -->
-                    <div class="bg-emerald-50/80 border border-emerald-200/60 dark:bg-emerald-500/10 dark:border-emerald-500/25 rounded-xl p-3.5 flex items-center justify-between shadow-sm relative overflow-hidden group">
-                        <div class="space-y-1 z-10">
-                            <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider">常规题数量</span>
-                            <h2 class="text-2xl font-black text-emerald-950 dark:text-emerald-200 font-mono" id="statsNormalCount">0</h2>
-                        </div>
-                        <i class="fa-solid fa-cube text-3xl text-emerald-500/20 dark:text-emerald-400/30 absolute right-3 group-hover:scale-110 transition-transform duration-300 z-0"></i>
                     </div>
 
                     <!-- Easy Error Count Card -->
@@ -2007,24 +2043,11 @@
                         <i class="fa-solid fa-triangle-exclamation text-3xl text-amber-500/20 dark:text-amber-400/30 absolute right-3 group-hover:scale-110 transition-transform duration-300 z-0"></i>
                     </div>
 
-                    <!-- Challenge Count Card -->
-                    <div class="bg-rose-50/80 border border-rose-200/60 dark:bg-rose-500/10 dark:border-rose-500/25 rounded-xl p-3.5 flex items-center justify-between shadow-sm relative overflow-hidden group">
-                        <div class="space-y-1 z-10">
-                            <span class="text-[10px] font-bold text-rose-700 dark:text-rose-300 uppercase tracking-wider">挑战题数量</span>
-                            <h2 class="text-2xl font-black text-rose-950 dark:text-rose-200 font-mono" id="statsChallengeCount">0</h2>
-                        </div>
-                        <i class="fa-solid fa-fire text-3xl text-rose-500/20 dark:text-rose-400/30 absolute right-3 group-hover:scale-110 transition-transform duration-300 z-0"></i>
-                    </div>
-
-                    <!-- Qiangji Count Card -->
-                    <div class="bg-purple-50/80 border border-purple-200/60 dark:bg-purple-500/10 dark:border-purple-500/25 rounded-xl p-3.5 flex items-center justify-between shadow-sm relative overflow-hidden group">
-                        <div class="space-y-1 z-10">
-                            <span class="text-[10px] font-bold text-purple-700 dark:text-purple-300 uppercase tracking-wider">强基题数量</span>
-                            <h2 class="text-2xl font-black text-purple-950 dark:text-purple-200 font-mono" id="statsQiangjiCount">0</h2>
-                        </div>
-                        <i class="fa-solid fa-medal text-3xl text-purple-500/20 dark:text-purple-400/30 absolute right-3 group-hover:scale-110 transition-transform duration-300 z-0"></i>
-                    </div>
                 </div>
+                <section aria-labelledby="statsDifficultyTitle">
+                    <h4 id="statsDifficultyTitle" class="text-sm font-semibold mb-2">综合难度分布</h4>
+                    <dl id="statsDifficultyCounts" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></dl>
+                </section>
 
                 <!-- 2. Main Analytics Panels Split -->
                 <div class="grid grid-cols-1 md:grid-cols-12 gap-5">

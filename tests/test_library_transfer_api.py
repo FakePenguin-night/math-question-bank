@@ -102,7 +102,8 @@ def _seed(api, source="新高掌 | 测试例题", *, with_image=True):
         content += f"\n![示意图]({reference})\n图后原文。"
     with api.sessions() as session:
         question = Question(
-            content=content, question_type="detailed_answer", difficulty="normal",
+            content=content, question_type="detailed_answer", difficulty="3.5",
+            is_error_prone=True, comprehension_difficulty=2,
             source=source, answer_markdown="原解析 $x=1$。", review="原评析。",
             category_compulsory="必修第一册", category_chapter="第一章 集合与常用逻辑用语",
             category_knowledge="历史小节值", tags="标签甲,标签乙", figure_align="center",
@@ -399,7 +400,8 @@ def test_import_appends_new_ids_repeatedly_preserves_content_and_verifiable_back
             assert newest.content == original.content.replace(original_reference, newest.image_paths[0])
             for field in ("answer_markdown", "review", "source", "tags", "question_type", "difficulty",
                           "category_compulsory", "category_chapter", "category_knowledge",
-                          "figure_align", "figure_size", "figure_align_custom"):
+                          "figure_align", "figure_size", "figure_align_custom",
+                          "is_error_prone", "comprehension_difficulty"):
                 assert getattr(newest, field) == getattr(original, field)
             assert newest.image_layouts == {Path(newest.image_paths[0]).name: {"align": "left", "size": "small"}}
             assert newest.curriculum_mappings[0].knowledge == original.category_knowledge

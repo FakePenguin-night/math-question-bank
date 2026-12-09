@@ -166,7 +166,7 @@
             renderIllustrationBadges();
             
             document.getElementById('editQType').value = 'single_choice';
-            document.getElementById('editDifficulty').value = 'easy_error';
+            restoreEditorRatings();
             document.getElementById('editCompulsory').value = '';
             document.getElementById('editCompulsory').onchange();
             
@@ -236,7 +236,7 @@
                 
                 // Reset select lists
                 document.getElementById('editQType').value = 'single_choice';
-                document.getElementById('editDifficulty').value = 'easy_error';
+                restoreEditorRatings();
                 document.getElementById('editCompulsory').value = '';
                 document.getElementById('editCompulsory').onchange();
                 
@@ -299,7 +299,7 @@
             
             // Reset selects
             document.getElementById('editQType').value = 'single_choice';
-            document.getElementById('editDifficulty').value = 'easy_error';
+            restoreEditorRatings();
             document.getElementById('editCompulsory').value = '';
             document.getElementById('editCompulsory').onchange();
             
@@ -960,7 +960,7 @@
                     
                     // Cascade bindings
                     setEditorMetadataValue(document.getElementById('editQType'), fullItem.question_type);
-                    setEditorMetadataValue(document.getElementById('editDifficulty'), fullItem.difficulty);
+                    restoreEditorRatings(fullItem);
                     if (document.getElementById('editTags')) {
                         document.getElementById('editTags').value = fullItem.tags || '';
                     }
@@ -1183,6 +1183,7 @@
                     review: review,
                     question_type: qtype,
                     difficulty: difficulty,
+                    ...readEditorRatingExtras(),
                     source: source,
                     category_compulsory: compulsory,
                     category_chapter: chapter,
@@ -1219,6 +1220,7 @@
                 formData.append('knowledge_points', JSON.stringify(knowledgePoints));
                 if (curriculumVersion) formData.append('expected_version_code', curriculumVersion);
                 formData.append('difficulty', difficulty);
+                appendQuestionRatingExtras(formData, readEditorRatingExtras());
                 formData.append('source', source);
                 formData.append('answer_markdown', answerMarkdown);
                 formData.append('review', review);
@@ -1689,6 +1691,34 @@
             }, 300);
         }
 
+        function renderClassificationRatingSuggestions(data) {
+            const host = document.getElementById('recRatingSuggestion');
+            if (!host) return;
+            host.replaceChildren();
+            const rating = normalizeQuestionDifficulty(data.difficulty);
+            const comprehension = Number(data.comprehension_difficulty);
+            const suggestions = [
+                [rating, 'editDifficulty', `综合难度 ${getDifficultyText(rating)}`],
+                [data.is_error_prone === true ? 'true' : '', 'editErrorProne', '易错'],
+                [[1, 2, 3, 4, 5].includes(comprehension) && comprehension, 'editComprehension', `题目理解难度 ${comprehension}`]
+            ].filter(([value]) => value);
+            if (!suggestions.length) return;
+            host.append('分类建议 ');
+            for (const [value, id, label] of suggestions) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn-glass px-2 py-1 mr-1';
+                button.textContent = `采用${label}`;
+                button.addEventListener('click', () => {
+                    if (classifyRefineInFlight || !isAIClassifyContextCurrent(temporaryClassifyContext)) return;
+                    const input = document.getElementById(id);
+                    input.value = value;
+                    input.dispatchEvent(new Event('change', {bubbles: true}));
+                });
+                host.append(button);
+            }
+        }
+
         function runAIClassify() {
             return requestAIClassify();
         }
@@ -1833,6 +1863,8 @@
                         document.getElementById('recQuestionFormSource').textContent = data.question_form_source === 'structure'
                             ? '结构规则识别'
                             : 'AI 建议';
+
+                        renderClassificationRatingSuggestions(data);
 
                         const choiceConfirm = document.getElementById('choiceTypeConfirm');
                         const unknownNotice = document.getElementById('unknownQuestionFormNotice');
@@ -6765,22 +6797,11 @@
                     qTypeOptionsHtml = '<option value="" selected>-- 请确认题型 --</option>' + qTypeOptionsHtml;
                 }
 
-                let difficultyOptionsHtml = '';
-                if (window.systemMetadata && window.systemMetadata.difficulties) {
-                    window.systemMetadata.difficulties.forEach(item => {
-                        difficultyOptionsHtml += `<option value="${window.MathBankSafe.escapeAttribute(item.value)}" ${q.difficulty === item.value ? 'selected' : ''}>${window.MathBankSafe.escapeText(item.label)}</option>`;
-                    });
-                } else {
-                    difficultyOptionsHtml = `
-                        <option value="easy_error" ${q.difficulty === 'easy_error' ? 'selected' : ''}>易错题</option>
-                        <option value="normal" ${q.difficulty === 'normal' ? 'selected' : ''}>常规题</option>
-                        <option value="challenge" ${q.difficulty === 'challenge' ? 'selected' : ''}>挑战题</option>
-                        <option value="qiangji" ${q.difficulty === 'qiangji' ? 'selected' : ''}>强基题</option>
-                    `;
-                }
-                if (q.difficulty === null) {
-                    difficultyOptionsHtml = '<option value="" selected>-- 请确认难度 --</option>' + difficultyOptionsHtml;
-                }
+                const rating = normalizeQuestionDifficulty(q.difficulty);
+                const difficultyOptionsHtml = '<option value="">待评级</option>' + questionDifficultyRatings.map(value =>
+                    `<option value="${value}" ${rating === value ? 'selected' : ''}>${getDifficultyText(value)}</option>`).join('');
+                const comprehensionOptionsHtml = [1, 2, 3, 4, 5].map(level =>
+                    `<option value="${level}" ${Number(q.comprehension_difficulty) === level ? 'selected' : ''}>${level}</option>`).join('');
 
                 const card = document.createElement('div');
                 card.className = "glass-card rounded-xl p-4 space-y-3 flex flex-col relative";
@@ -6789,24 +6810,34 @@
                 
                 card.innerHTML = `
                     <!-- Card Top Configs Bar -->
-                    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 border-b pb-3 shrink-0">
+                    <div class="grid grid-cols-2 sm:grid-cols-5 items-center gap-2 border-b pb-3 shrink-0">
                         <div class="flex items-center space-x-2 select-none text-slate-700 text-xs font-bold">
                             <input type="checkbox" data-index="${index}" class="card-select-checkbox h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 cursor-pointer transition-colors" ${q.saved ? 'disabled' : ((typeof q.document_import_selected === 'boolean' ? q.document_import_selected : q.classification_review?.required !== true) ? 'checked' : '')} onclick="event.stopPropagation()">
                             <span class="h-5 w-5 bg-brand-50 text-brand-600 rounded-full flex items-center justify-center text-[10px] font-bold border border-brand-100">${index + 1}</span>
-                            <span>题型与难度</span>
+                            <span>题目分类</span>
                         </div>
-                        <select class="card-qtype glass-select px-2 py-1.5 rounded-lg text-[10px] font-semibold">
+                        <select class="card-qtype glass-select w-full min-w-0 px-2 py-1.5 rounded-lg text-[10px] font-semibold">
                             ${qTypeOptionsHtml}
                         </select>
-                        <select class="card-difficulty glass-select px-2 py-1.5 rounded-lg text-[10px] font-semibold">
+                        <select aria-label="综合难度" class="card-difficulty glass-select w-full min-w-0 px-2 py-1.5 rounded-lg text-[10px] font-semibold">
                             ${difficultyOptionsHtml}
                         </select>
-                        <input type="text" class="card-source glass-input px-2.5 py-1.5 rounded-lg text-[10px] font-semibold" placeholder="题目来源">
+                        <input type="text" class="card-source glass-input w-full min-w-0 px-2.5 py-1.5 rounded-lg text-[10px] font-semibold" placeholder="题目来源">
                         <!-- Success / Saved indicator -->
                         <div class="flex flex-wrap items-center justify-end gap-1.5">
                             <button type="button" onclick="openParsedDuplicateReview(${index})" class="card-duplicate-badge hidden min-h-11 px-3 text-[9px] font-semibold rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"></button>
                             <span class="card-status-badge text-[10px] font-bold px-2 py-0.5 rounded ${q.saved ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-slate-100 text-slate-500'}">${q.saved ? '已导入' : '待导入'}</span>
                         </div>
+                    </div>
+
+                    <div class="flex sm:grid sm:grid-cols-2 items-center gap-2 sm:gap-4 border-b pb-3 shrink-0 text-xs">
+                        <label class="flex shrink-0 items-center gap-2 whitespace-nowrap"><input type="checkbox" class="card-is-error-prone" ${questionIsErrorProne(q) ? 'checked' : ''}> 易错题</label>
+                        <label class="flex min-w-0 items-center gap-2 whitespace-nowrap">
+                            <span class="shrink-0">题目理解难度</span>
+                            <select class="card-comprehension-difficulty glass-select w-16 sm:w-24 min-w-0 px-2 py-1.5 rounded-lg">
+                                <option value="">留空</option>${comprehensionOptionsHtml}
+                            </select>
+                        </label>
                     </div>
 
                     <!-- Curriculum linkage section -->
@@ -7150,8 +7181,8 @@
             } else if (!questionType) {
                 message = `请确认第 ${index + 1} 题的题型！`;
                 target = card.querySelector('.card-qtype');
-            } else if (q.difficulty === null && !card.querySelector('.card-difficulty')?.value) {
-                message = `请选择第 ${index + 1} 题的难度，当前识图稿尚未分类！`;
+            } else if (!normalizeQuestionDifficulty(card.querySelector('.card-difficulty')?.value)) {
+                message = `请选择第 ${index + 1} 题的综合难度！`;
                 target = card.querySelector('.card-difficulty');
             } else if (parsedQuestionNeedsClassificationReview(index, q)) {
                 updateParsedClassificationReview(index);
@@ -7208,6 +7239,10 @@
             }
         }
 
+        function readParsedRatingExtras(card) {
+            return readRatingExtras(card.querySelector('.card-is-error-prone')?.checked, card.querySelector('.card-comprehension-difficulty'));
+        }
+
         function captureParsedQuestionSaveSnapshot(index, q, card) {
             const field = name => String(card.querySelector(`.card-${name}`)?.value || '');
             const contentAssets = safePersistedTikzAssets(q.content_tikz_assets);
@@ -7217,6 +7252,7 @@
                 content: field('content-textarea').trim(), answer_markdown: field('answer-textarea').trim(),
                 review: String(q.review || ''),
                 question_type: field('qtype'), difficulty: field('difficulty'), source: field('source').trim(),
+                ...readParsedRatingExtras(card),
                 category_compulsory: field('compulsory'), category_chapter: field('chapter'),
                 category_knowledge: field('knowledge'),
                 knowledge_points: KnowledgePointState.normalize(q.knowledge_points),
@@ -7389,6 +7425,7 @@
                 formData.append('category_knowledge', category_knowledge);
                 if (curriculumVersion) formData.append('expected_version_code', curriculumVersion);
                 formData.append('difficulty', difficulty);
+                appendQuestionRatingExtras(formData, readParsedRatingExtras(card));
                 formData.append('source', source);
                 formData.append('answer_markdown', answer_markdown);
                 formData.append('image_layouts', JSON.stringify(window.ImageLayoutTools?.normalize(q.image_layouts || {}) || {}));

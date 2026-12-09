@@ -53,9 +53,11 @@ from mathbank.question_references import normalize_book_key, normalize_label_key
 from mathbank.paths import SYSTEM_GENERATED_DIR
 from mathbank.sub_knowledge import normalize_sub_knowledge
 from mathbank.sync_helper import serialize_exchange_questions
+from mathbank.question_difficulty import canonical_rating
 
 FORMAT = "mathbank-library-transfer"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+SUPPORTED_FORMAT_VERSIONS = {1, FORMAT_VERSION}
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024
 MAX_JSON_BYTES = 512 * 1024 * 1024
@@ -77,7 +79,8 @@ _NULLABLE_LOCATION_FIELDS = frozenset({
 _RECORD_FIELDS = set(_TEXT_FIELDS) | {"id", "sub_knowledge", "knowledge_points", "has_answer", "image_paths",
     "tikz_reference_image_path", "content_tikz_assets", "answer_tikz_assets", "figure_align",
     "figure_align_custom", "figure_size", "image_layouts", "usage_count", "created_at",
-    "active_version_code", "curriculum_mappings", "source_labels", "question_references"}
+    "active_version_code", "curriculum_mappings", "source_labels", "question_references",
+    "is_error_prone", "comprehension_difficulty"}
 _POINT_FIELDS = {"code", "name", "original_name", "source", "aliases", "curriculum_paths",
                  "role", "status", "position", *METADATA_FIELDS}
 _REFERENCE_FIELDS = ("field", "start", "end", "text", "label_key", "book_key",
@@ -369,6 +372,11 @@ class _RecordValidator:
         for field, maximum in _TEXT_FIELDS.items():
             _text(record.get(field, ""), field, maximum, empty=field != "content",
                   nullable=field in _NULLABLE_LOCATION_FIELDS)
+        if record.get("is_error_prone") is not None and record["is_error_prone"] is not True:
+            raise ValueError("分享包的易错题标记无效")
+        level = record.get("comprehension_difficulty")
+        if level is not None and (type(level) is not int or not 1 <= level <= 5):
+            raise ValueError("分享包的题目理解难度无效")
         if record.get("figure_align", "right") not in ("right", "center", "bottom_left", "bottom_right") or record.get("figure_size", "auto") not in ("auto", "small", "medium", "large"):
             raise ValueError("分享包插图排版无效")
         if type(record.get("figure_align_custom", False)) is not bool:
@@ -627,8 +635,9 @@ def _read_package(archive_path, *, stage_dir=None, progress=None):
             checked += 1
             _progress(progress, "validating", checked, len(infos))
             if (not isinstance(manifest, dict) or manifest.get("format") != FORMAT
-                    or type(manifest.get("format_version")) is not int or manifest["format_version"] != FORMAT_VERSION):
-                raise ValueError("只支持本题库导出的 ZIP 分享包（格式版本 1）")
+                    or type(manifest.get("format_version")) is not int
+                    or manifest["format_version"] not in SUPPORTED_FORMAT_VERSIONS):
+                raise ValueError("只支持本题库导出的 ZIP 分享包（格式版本 1 或 2）")
             files = manifest.get("files")
             if not isinstance(files, list) or len(files) > MAX_MEMBERS - 1:
                 raise ValueError("分享包清单格式无效")
@@ -717,7 +726,8 @@ def _read_package(archive_path, *, stage_dir=None, progress=None):
                 checked += 1
                 _progress(progress, "validating", checked, len(infos))
             return {"records": records, "assets": assets, "definitions": definitions,
-                    "question_count": len(records), "image_count": len(assets), "format_version": FORMAT_VERSION, "active_version_code": source_version}
+                    "question_count": len(records), "image_count": len(assets),
+                    "format_version": manifest["format_version"], "active_version_code": source_version}
     except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, KeyError, RuntimeError, NotImplementedError, RecursionError, zlib.error) as exc:
         raise ValueError("ZIP 分享包损坏或格式不受支持") from exc
 
@@ -1036,6 +1046,10 @@ def _prepare_import_rows(package, staged_uploads, rows, progress):
     _progress(progress, "fingerprinting", 0, total)
     for index, record in enumerate(package["records"], 1):
         values = {field: record.get(field, "") for field in _TEXT_FIELDS}
+        old_rating = values["difficulty"]
+        values["difficulty"] = canonical_rating(old_rating) or old_rating
+        values["is_error_prone"] = record.get("is_error_prone", True if old_rating == "easy_error" else None)
+        values["comprehension_difficulty"] = record.get("comprehension_difficulty")
         for field in ("content", "answer_markdown", "review"):
             values[field] = rewrite_question_asset_paths(values[field], replacements)
         values.update(

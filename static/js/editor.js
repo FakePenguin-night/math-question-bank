@@ -79,12 +79,63 @@ function bindSidebarSearchInput(input) {
     bindQuestionSearchInput(input, runSidebarSearchChange, suspendSidebarSearch);
 }
 
+const bankRatingRanges = [
+    {prefix: 'filterDifficulty', field: 'difficulty', label: '综合难度'},
+    {prefix: 'filterComprehension', field: 'comprehension_difficulty', label: '题目理解难度'},
+];
+const bankRatingBoundIds = bankRatingRanges.flatMap(({prefix}) => [`${prefix}Min`, `${prefix}Max`]);
+const bankFilterIds = ['filterCompulsory', 'filterChapter', 'filterKnowledge', 'filterType',
+    'filterSource', 'filterErrorProne', ...bankRatingBoundIds];
+
 function setupBankSearchControls() {
     const input = document.getElementById('searchInput');
     if (input) bindSidebarSearchInput(input);
-    for (const id of ['filterType', 'filterDifficulty', 'filterSort']) {
+    for (const id of ['filterType', 'filterErrorProne', 'filterSort', ...bankRatingBoundIds]) {
         document.getElementById(id)?.addEventListener('change', runSidebarSearchImmediately);
     }
+}
+
+function populateBankRatingFilters() {
+    const controls = [
+        ['filterDifficulty', questionDifficultyRatings, getDifficultyText],
+        ['filterComprehension', [1, 2, 3, 4, 5], level => `${level} 级`],
+    ];
+    for (const [prefix, levels, label] of controls) {
+        for (const bound of ['Min', 'Max']) {
+            const select = document.getElementById(prefix + bound);
+            for (const level of levels) select.append(new Option(label(level), level));
+        }
+    }
+}
+
+function readBankRatingRange(prefix) {
+    return {
+        min: document.getElementById(prefix + 'Min')?.value || '',
+        max: document.getElementById(prefix + 'Max')?.value || '',
+    };
+}
+
+function syncBankRatingBounds() {
+    for (const {prefix} of bankRatingRanges) {
+        syncQuestionRatingBounds(document.getElementById(prefix + 'Min'), document.getElementById(prefix + 'Max'));
+    }
+}
+
+function syncQuestionRatingBounds(lowerSelect, upperSelect) {
+    if (!lowerSelect || !upperSelect) return;
+    const min = lowerSelect.value;
+    const max = upperSelect.value;
+    for (const option of lowerSelect.options) {
+        option.disabled = Boolean(option.value && max && Number(option.value) > Number(max));
+    }
+    for (const option of upperSelect.options) {
+        option.disabled = Boolean(option.value && min && Number(option.value) < Number(min));
+    }
+}
+
+function matchesBankRating(value, {min, max}) {
+    const rating = Number(value);
+    return rating > 0 && (!min || rating >= Number(min)) && (!max || rating <= Number(max));
 }
 
 function switchSidebarTab(tab) {
@@ -1179,6 +1230,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 review: document.getElementById('editReview').value,
                 question_type: document.getElementById('editQType').value,
                 difficulty: document.getElementById('editDifficulty').value,
+                ...readEditorRatingExtras(),
                 source: document.getElementById('editSource').value,
                 category_compulsory: document.getElementById('editCompulsory').value,
                 category_chapter: document.getElementById('editChapter').value,
@@ -1206,6 +1258,8 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 review: snapshot.review,
                 question_type: snapshot.question_type,
                 difficulty: snapshot.difficulty,
+                is_error_prone: snapshot.is_error_prone,
+                comprehension_difficulty: snapshot.comprehension_difficulty,
                 source: snapshot.source,
                 category_compulsory: snapshot.category_compulsory,
                 category_chapter: snapshot.category_chapter,
@@ -1321,6 +1375,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             const currentReview = document.getElementById('editReview').value;
             const currentType = document.getElementById('editQType').value;
             const currentDifficulty = document.getElementById('editDifficulty').value;
+            const ratingExtras = readEditorRatingExtras();
             const currentSource = document.getElementById('editSource').value;
             const currentComp = document.getElementById('editCompulsory').value;
             const currentChap = document.getElementById('editChapter').value;
@@ -1345,6 +1400,8 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                    currentReview === snapshot.review &&
                    currentType === snapshot.question_type &&
                    currentDifficulty === snapshot.difficulty &&
+                   ratingExtras.is_error_prone === (snapshot.is_error_prone ?? null) &&
+                   ratingExtras.comprehension_difficulty === (snapshot.comprehension_difficulty ?? null) &&
                    currentSource === snapshot.source &&
                    currentComp === snapshot.category_compulsory &&
                    currentChap === snapshot.category_chapter &&
@@ -1682,7 +1739,11 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 host.append(createQuestionFilterChip(title, remove, exclude));
             }
             selected.forEach(input => {
-                const title = input.tagName === 'SELECT' ? input.selectedOptions[0]?.textContent || input.value : input.value;
+                const selectedLabel = input.selectedOptions?.[0]?.textContent;
+                const range = bankRatingRanges.find(({prefix}) => input.id === prefix + 'Min' || input.id === prefix + 'Max');
+                const title = range
+                    ? `${range.label} ${input.id.endsWith('Min') ? '≥' : '≤'} ${selectedLabel || input.value}`
+                    : selectedLabel || input.value;
                 appendCondition(title, () => {
                     input.value = '';
                     if (input.id === 'filterSource') {
@@ -1706,8 +1767,9 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             const label = document.getElementById('bankFilterToggleText');
             const clear = document.getElementById('clearBankFiltersBtn');
             if (!label || !clear) return;
-            const selected = ['filterCompulsory', 'filterChapter', 'filterKnowledge', 'filterType', 'filterDifficulty', 'filterSource']
-                .map(id => document.getElementById(id)).filter(element => element && element.value);
+            syncBankRatingBounds();
+            const selected = bankFilterIds
+                .map(id => document.getElementById(id)).filter(element => element?.value);
             const subdivisions = getFilterSubKnowledge();
             const searchRules = getBankSearchRules();
             const pointFilter = KnowledgePointState.filter('bank');
@@ -1727,9 +1789,10 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             KnowledgePointState.setFilter('bank', {knowledge_point_codes: [], knowledge_point_mode:'any',
                 knowledge_point_role:'main', knowledge_point_status:'all', knowledge_point_unlabeled:false});
             renderKnowledgePointPicker('bank');
-            ['filterCompulsory', 'filterChapter', 'filterKnowledge', 'filterType', 'filterDifficulty', 'filterSource'].forEach(id => {
+            bankFilterIds.forEach(id => {
                 const element = document.getElementById(id);
-                if (element) element.value = '';
+                if (!element) return;
+                element.value = '';
             });
             document.getElementById('clearFilterSourceBtn')?.classList.add('hidden');
             document.getElementById('bankSearchRules').replaceChildren();
@@ -1787,6 +1850,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
 
         document.addEventListener('DOMContentLoaded', () => {
             setupBankSearchControls();
+            populateBankRatingFilters();
             setupSourceFilterAutocomplete();
             initResizers();
             setupRealtimePreviews();
@@ -2038,6 +2102,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 saved_question_id: EditorState.questionId || previousDraft.saved_question_id || null,
                 saved_sub_knowledge_by_version: previousDraft.saved_sub_knowledge_by_version || originalQuestionState?.sub_knowledge_by_version || {},
                 difficulty: difficulty,
+                ...readEditorRatingExtras(),
                 source: source,
                 answer_markdown: answerMarkdown,
                 review: review,
@@ -2102,7 +2167,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             // Populate form fields
             document.getElementById('editContent').value = draft.content || '';
             setEditorMetadataValue(document.getElementById('editQType'), draft.question_type || 'single_choice');
-            setEditorMetadataValue(document.getElementById('editDifficulty'), draft.difficulty || 'easy_error');
+            restoreEditorRatings(draft);
             document.getElementById('editSource').value = draft.source || '';
             document.getElementById('editAnswerMarkdown').value = draft.answer_markdown || '';
             document.getElementById('editReview').value = draft.review || '';
@@ -2212,7 +2277,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             const qListContainer = document.getElementById('questionsList');
             const q = document.getElementById('searchInput').value.trim().toLowerCase();
             const qtype = document.getElementById('filterType').value;
-            const difficulty = document.getElementById('filterDifficulty').value;
+            const difficulty = readBankRatingRange('filterDifficulty');
             const compulsory = document.getElementById('filterCompulsory').value;
             const chapter = document.getElementById('filterChapter').value;
             const knowledge = document.getElementById('filterKnowledge')?.value || '';
@@ -2226,9 +2291,15 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             }
             
             // Filter by difficulty
-            if (difficulty) {
-                drafts = drafts.filter(item => item.difficulty === difficulty);
+            if (difficulty.min || difficulty.max) {
+                drafts = drafts.filter(item => matchesBankRating(normalizeQuestionDifficulty(item.difficulty), difficulty));
             }
+            const comprehension = readBankRatingRange('filterComprehension');
+            if (comprehension.min || comprehension.max) {
+                drafts = drafts.filter(item => matchesBankRating(item.comprehension_difficulty, comprehension));
+            }
+            const errorProne = document.getElementById('filterErrorProne')?.value;
+            if (errorProne) drafts = drafts.filter(item => questionIsErrorProne(item) === (errorProne === 'true'));
             
             // One complete path must satisfy the cascade; never combine fields
             // from the original location and a different subdivision.
@@ -2325,7 +2396,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             const pageItems = drafts.slice((currentDraftPage - 1) * PAGE_LIMIT, currentDraftPage * PAGE_LIMIT);
             
             pageItems.forEach(item => {
-                const difficultyBadge = getDifficultyBadge(item.difficulty);
+                const difficultyBadge = getDifficultyBadge(item.difficulty, questionIsErrorProne(item));
                 const typeText = getTypeText(item.question_type);
                 
                 const itemCard = document.createElement('div');
@@ -2459,11 +2530,17 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                         
                         // Render total counters
                         document.getElementById('statsTotalCount').textContent = data.total_count;
-                        document.getElementById('statsNormalCount').textContent = data.normal_count;
                         document.getElementById('statsEasyErrorCount').textContent = data.easy_error_count;
-                        document.getElementById('statsChallengeCount').textContent = data.challenge_count;
-                        document.getElementById('statsQiangjiCount').textContent = data.qiangji_count;
-                        
+                        const counts = data.difficulty_counts || {};
+                        const entries = questionDifficultyRatings.map(rating => [getDifficultyText(rating), counts[rating]]);
+                        entries.push(['待评级', data.unrated_count]);
+                        document.getElementById('statsDifficultyCounts').innerHTML = entries.map(([label, count]) => `
+                            <div class="glass-card border rounded-lg px-3 py-2">
+                                <dt class="text-xs font-semibold">${label}</dt>
+                                <dd class="text-lg font-bold">${Number.isInteger(count) ? count : '—'}</dd>
+                            </div>
+                        `).join('');
+
                         // Populate compulsory stages for stats query
                         populateStatsQueryCompulsory();
                         
@@ -2827,7 +2904,6 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
 
             const q = document.getElementById('searchInput').value;
             const qtype = document.getElementById('filterType').value;
-            const difficulty = document.getElementById('filterDifficulty').value;
             const compulsory = document.getElementById('filterCompulsory').value;
             const chapter = document.getElementById('filterChapter').value;
             const knowledge = document.getElementById('filterKnowledge')?.value || '';
@@ -2840,7 +2916,13 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             getBankSearchRules().forEach(({field, operator, keyword}) =>
                 params.append('search_rule', JSON.stringify({field, operator, keyword})));
             if (qtype) params.append('qtype', qtype);
-            if (difficulty) params.append('difficulty', difficulty);
+            for (const {prefix, field} of bankRatingRanges) {
+                const {min, max} = readBankRatingRange(prefix);
+                if (min) params.append(`${field}_min`, min);
+                if (max) params.append(`${field}_max`, max);
+            }
+            const errorProne = document.getElementById('filterErrorProne')?.value;
+            if (errorProne) params.append('is_error_prone', errorProne);
             if (compulsory) params.append('compulsory', compulsory);
             if (chapter) params.append('chapter', chapter);
             if (knowledge) params.append('knowledge', knowledge);
@@ -2899,7 +2981,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                     
                     questions.forEach(item => {
                         // Create card element
-                        const difficultyBadge = getDifficultyBadge(item.difficulty);
+                        const difficultyBadge = getDifficultyBadge(item.difficulty, questionIsErrorProne(item));
                         const typeText = getTypeText(item.question_type);
                         
                         const itemCard = document.createElement('div');
@@ -3122,14 +3204,15 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 });
             }
 
-            const diffColor = (typeof getDifficultyColor === 'function')
-                ? getDifficultyColor(editDifficulty.value)
-                : 'bg-indigo-50 text-indigo-700';
+            const diffColor = getDifficultyColor(editDifficulty.value);
+            const ratingExtras = readEditorRatingExtras();
 
             badges.innerHTML = `
                 ${seqBadge}
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-brand-50 text-brand-700">题型：${escapeEditorMetaText(getTypeText(editQType.value))}</span>
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${diffColor}">难度：${escapeEditorMetaText(getDifficultyText(editDifficulty.value))}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${diffColor}">综合难度：${escapeEditorMetaText(getDifficultyText(editDifficulty.value))}</span>
+                ${ratingExtras.is_error_prone ? '<span class="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">易错</span>' : ''}
+                ${ratingExtras.comprehension_difficulty ? `<span class="text-[10px] font-bold px-2 py-0.5">题目理解难度：${ratingExtras.comprehension_difficulty}</span>` : ''}
                 ${createdAtBadge}
                 ${paperTagsHtml}
             `;
@@ -3420,6 +3503,8 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
 
             editQType.addEventListener('change', renderEditorPaperMeta);
             editDifficulty.addEventListener('change', renderEditorPaperMeta);
+            document.getElementById('editErrorProne').addEventListener('change', renderEditorPaperMeta);
+            document.getElementById('editComprehension').addEventListener('change', renderEditorPaperMeta);
             editSource.addEventListener('input', renderEditorPaperMeta);
             if (editTags) editTags.addEventListener('input', renderEditorPaperMeta);
             

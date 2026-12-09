@@ -2,6 +2,7 @@
 
 import json
 
+from mathbank.question_difficulty import AI_RATING_RULE
 from mathbank.source_review_focus import build_review_focus
 from mathbank.pdf_symbol_risks import visible_symbol_risk_hints
 from mathbank.tikz_spatial import spatial_geometry_prompt_applicable
@@ -459,12 +460,14 @@ def build_classification_system_prompt(curriculum: dict, knowledge_catalog=None,
         f"3. {CLASSIFICATION_PRIORITY_RULE}\n"
         "4. 只判定粗粒度题型 `question_form`：填空题为 `fill_in_blank`，解答题为 `detailed_answer`，任何选择题一律为 `choice`，无法可靠判断时为 `unknown`。严禁输出或猜测 `single_choice`、`multi_choice`、单选题、多选题。题干出现 `\\fillin` 时应判为填空题，出现 `\\begin{choices}` 时应判为选择题。\n"
         + build_ai_knowledge_prompt(knowledge_catalog, profile="target_first")
-        + "5. 你的输出必须是一个合法的 JSON 字符串，包含且仅包含以下五个 key，不要有任何多余的 Markdown 标记、代码块或解释文字：\n"
+        + f"5. 评级规则：{AI_RATING_RULE}\n"
+        "6. 只返回以下字段构成的 JSON 对象，不要添加 Markdown 或解释文字：\n"
         "{\n"
         '  "knowledge_points": [],\n'
         '  "compulsory": "学段名称",\n'
         '  "chapter": "具体章节名称",\n'
         '  "knowledge": "真实小节名称；不确定时为空字符串",\n'
+        '  "difficulty": "3", "is_error_prone": null, "comprehension_difficulty": null,\n'
         '  "question_form": "choice / fill_in_blank / detailed_answer / unknown"\n'
         "}\n"
         "不要包含 ```json ``` 标记，只输出最干净的 JSON。"
@@ -599,9 +602,8 @@ def build_paper_selection_prompts(
         "4. 参考真题的题型内梯度、知识组合、推理与运算负荷、情境设问和多问递进，不照搬题目，"
         "不强制选真题，不假定不同年份或地区结构相同。专项范围优先于整卷比例。"
         "partial样本不能外推出整卷占比；参考来源仅为库内标注，不等于官方原卷已经复核。\n"
-        "5. difficulty_label是本地教学标签，normal/easy/easy_error/challenge/medium/hard/qiangji"
-        "不构成已标定的难度系数，尤其easy_error表示易错。依据实际设问安排梯度，不能编造得分率。"
-        "普通高考训练不主动加入强基题，教师明确要求时除外。\n"
+        "5. difficulty_label 是综合难度，is_error_prone 是易错标记，comprehension_difficulty 是理解难度。"
+        "按评级与实际设问安排梯度，不能编造得分率。\n"
         "6. 过滤完全重复或只换数字的同质题，优先有代表性的结构变化。检查目标误解是否有可辨的错误路径，"
         "不宣称已演算核验答案或学生必然出错。usage_count只是次要排序依据，“复习”不等于用过的题。\n"
         "7. stem_truncated=true表示部分题文不可见，image_pixels_provided=false表示未看到实际题图。"
@@ -663,8 +665,9 @@ def build_pdf_parse_system_prompt(curriculum: dict, generate_answers_bool: bool,
         "【可选教材范围、章节及真实小节】:\n"
         f"{curriculum_text}\n"
         "【核心拆题与分类规范】:\n"
-        "1. 字段分类：挑选精确匹配的学段 `category_compulsory`、章节 `category_chapter`，以及该章节下真实小节 `category_knowledge`（必须与大纲列表逐字一致）；若无法确定小节，返回空字符串表示整章待细分，绝不猜测或将章节名充作小节。题型 `question_type`（single_choice / multi_choice / fill_in_blank / detailed_answer）；难度 `difficulty`（easy_error / challenge / qiangji）；剥离题号与出处信息（如 2024·全国·高考真题）填入 `source`。\n"
+        "1. 字段分类：挑选精确匹配的学段 `category_compulsory`、章节 `category_chapter`，以及该章节下真实小节 `category_knowledge`（必须与大纲列表逐字一致）；若无法确定小节，返回空字符串表示整章待细分，绝不猜测或将章节名充作小节。题型 `question_type`（single_choice / multi_choice / fill_in_blank / detailed_answer）；综合难度、易错标记和理解难度；剥离题号与出处信息（如 2024·全国·高考真题）填入 `source`。\n"
         f"1.1 {CLASSIFICATION_PRIORITY_RULE}\n"
+        f"1.2 {AI_RATING_RULE}\n"
         "2. 文字与插图忠实保留：100% 完整保留题干所有汉字，绝对禁止删除“（如图）”、“如图所示”、“如右图所示”等几何指代描述！绝对保留 Markdown/LaTeX 原有的图片链接（如 `![](/static/uploads/...)` 或 `\\includegraphics{...}`），并将其 URL/文件名提取至 `referenced_images` 数组中。如输入中出现 `[公式待核对]`、`[公式结构待核对]`、`[特殊字符待核对]` 或“公式无法安全提取”，必须原样保留标记及紧随的预览图，绝不得猜测、补写或替换公式。\n"
         "2.1 公式锁定协议：若正文出现 `<mathbank-math id=\"MBM_...\">完整公式</mathbank-math>`，标签内公式在原位置完整可见，可用于理解、分类和解题，但它是只读来源。输出题干或原版答案时，优先在同一语义位置将每个标签替换为且仅替换为一次 `[[对应的完整 id]]`，例如 `[[MBM_xxx_0001]]`；禁止遗漏、重复、改名或把同一 id 放入多个题目。ID引用已代表原公式连同原有数学定界符，只原样放入正文，不得写成`$[[MBM_xxx_0001]]$`、`$$[[MBM_xxx_0001]]$$`或另加其他数学外壳；普通数学的定界排版规则不适用于这些协议引用。若未使用 ID 引用，则必须在原位置逐字保留标签内的完整公式和定界符，不得省略、化简、合并或改写公式；重复出现的相同公式也须分别保留。若需要生成新解析，可另写普通 LaTeX 公式，但不得在新解析中重复这些锁定 id。\n"
         "3. 公式格式化与排版环境：选择题选项统一格式化为 `\\begin{choices} \\item ... \\end{choices}` 环境；填空题下划线统一使用标准的 `\\fillin` 宏；文本加粗必须使用 `\\textbf{...}`（严禁双星号 `**`）。`content` 与 `answer_markdown` 中的数学片段须完整置于行内 `$...$` 或独立 `$$...$$` 中，中文留在外部；保留已有定界符，不得重复包裹。公式锁定 ID `[[MBM_...]]`、完整数学/表格结构和协议标记保持原样。正确示例：`$x_1$`、`$y^2$`、`当 $x \\geqslant 0$ 时`、`$f(x_1) \\leqslant f(x_2)$`、`$C: \\dfrac{x^2}{a^2}+\\dfrac{y^2}{b^2}=1$`、`$\\triangle PQR$ 的面积`；禁止输出裸露的 `x_1`、`y^2`、`\\frac`、`\\dfrac`、`\\geqslant`、`\\subseteq` 或 `\\triangle`。\n"
@@ -689,7 +692,7 @@ def build_pdf_parse_system_prompt(curriculum: dict, generate_answers_bool: bool,
         '      "category_chapter": "章节名称",\n'
         '      "category_knowledge": "该章节下真实小节；不确定时为空字符串",\n'
         '      "knowledge_points": [],\n'
-        '      "difficulty": "easy_error / challenge / qiangji",\n'
+        '      "difficulty": "3.5", "is_error_prone": null, "comprehension_difficulty": null,\n'
         '      "source": "出处信息或 null",\n'
         '      "referenced_images": ["/static/uploads/xxx.png"]\n'
         '    }\n'
@@ -711,7 +714,7 @@ def build_import_parse_system_prompt(curriculum: dict, source_format: str = "tex
             "3. 图片链接的原始路径须保留并放入 referenced_images，题干、选项和答案中的图片均保留原位；不得下载、虚构或改名，不得把代码中的图片示例当成配图。\n"
             "4. 原卷答案/解析按题号与对应题干关联，标记 [EXTRACTED_ORIGINAL]，不能拆成新题或自行补答；无法确定所属题目时保留核对提示。\n"
             "5. 公式锁定协议沿用上述规则。不得把 Markdown 的格式符号与题号误当成数学内容；不确定的表格或扩展语法保留原文供核对。\n"
-            "6. `difficulty` 完整可选值为 `normal`、`easy_error`、`challenge`、`qiangji`；没有充分依据判定为易错、压轴或强基题时统一填 `\"normal\"`。\n"
+            f"6. {AI_RATING_RULE}\n"
         )
     return base + (
         "\n【单文件 TeX 源码专项规则】:\n"
@@ -723,7 +726,7 @@ def build_import_parse_system_prompt(curriculum: dict, source_format: str = "tex
         "6. 完整保留 tabular/array/matrix/cases/aligned 等数学和表格结构；TikZ 源码不得擅自改写，若无法安全转为题干插图则原样保留并提示人工核对。\n"
         "7. includegraphics 的原始文件名必须同时放入 referenced_images；不要虚构、改名或丢弃图片引用。\n"
         "8. input/include 指向的外部子文件在单文件模式下不可读取，不得根据文件名猜测缺失题目。\n"
-        "9. `difficulty` 完整可选值为 `normal`、`easy_error`、`challenge`、`qiangji`；没有充分依据判定为易错、压轴或强基题时统一填 `\"normal\"`。\n"
+        f"9. {AI_RATING_RULE}\n"
     )
 
 

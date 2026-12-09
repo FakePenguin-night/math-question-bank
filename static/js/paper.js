@@ -34,7 +34,12 @@
             sub_knowledge: [],
             sub_knowledge_mode: 'any',
             question_type: '',
-            difficulty: '',
+            difficulty_min: '',
+            difficulty_max: '',
+            comprehension_difficulty_min: '',
+            comprehension_difficulty_max: '',
+            is_error_prone: '',
+            source: '',
             keyword: '',
             knowledge_point_codes: [],
             knowledge_point_mode: 'any',
@@ -477,7 +482,8 @@
     function paperFilterCount() {
         const f = window.PaperStore.filters;
         const points = KnowledgePointState.filter('paper');
-        return ['compulsory', 'chapter', 'knowledge', 'question_type', 'difficulty'].filter(key => f[key]).length
+        return ['compulsory', 'chapter', 'knowledge', 'question_type'].filter(key => f[key]).length
+            + Object.keys(getPaperCandidateFilters(f)).length
             + activePaperSearchRules().length + (f.sub_knowledge?.length ? 1 : 0)
             + (points.knowledge_point_codes?.length || points.knowledge_point_unlabeled ? 1 : 0);
     }
@@ -491,16 +497,31 @@
         if (button) button.setAttribute('aria-expanded', String(!collapsed));
         const summary = document.getElementById('paperFilterConditions');
         if (!summary) return;
-        summary.hidden = !activePaperSearchRules().length;
         summary.replaceChildren();
-        if (!summary.hidden) {
-            readQuestionSearchRows(document.getElementById('paperSearchRules')).forEach(({row, label, operator, keyword}) => {
-                if (!keyword.trim()) return;
-                const exclude = operator === 'exclude';
-                const title = `${label}${exclude ? '排除' : '包含'}「${keyword.trim()}」`;
-                summary.append(createQuestionFilterChip(title, () => row.querySelector('button').click(), exclude));
-            });
+        document.querySelectorAll('#paperAdvancedFilters .question-scope-filters select').forEach(select => {
+            if (!select.value) return;
+            const text = select.selectedOptions[0]?.textContent || select.value;
+            const name = select.closest('.question-rating-range')?.querySelector('legend').textContent;
+            const title = name ? `${name} ${select.id.endsWith('Min') ? '≥' : '≤'} ${text}` : text;
+            summary.append(createQuestionFilterChip(title, () => {
+                select.value = '';
+                select.dispatchEvent(new Event('change', {bubbles: true}));
+            }));
+        });
+        const source = window.PaperStore.filters.source.trim();
+        if (source) {
+            summary.append(createQuestionFilterChip(`来源 ${source}`, () => {
+                document.getElementById('paperFilterSource').value = '';
+                window.onPaperFilterChange('source', '', true);
+            }));
         }
+        readQuestionSearchRows(document.getElementById('paperSearchRules')).forEach(({row, label, operator, keyword}) => {
+            if (!keyword.trim()) return;
+            const exclude = operator === 'exclude';
+            const title = `${label}${exclude ? '排除' : '包含'}「${keyword.trim()}」`;
+            summary.append(createQuestionFilterChip(title, () => row.querySelector('button').click(), exclude));
+        });
+        summary.hidden = !summary.childNodes.length;
         fitPaperFilterPopover();
     }
 
@@ -555,7 +576,11 @@
         if (!meta && open) window.loadPaperReferenceExams();
     };
     window.clearPaperFilters = function () {
-        Object.assign(window.PaperStore.filters, {compulsory:'', chapter:'', knowledge:'', sub_knowledge:[], sub_knowledge_mode:'any', question_type:'', difficulty:''});
+        Object.assign(window.PaperStore.filters, {
+            compulsory: '', chapter: '', knowledge: '', sub_knowledge: [], sub_knowledge_mode: 'any', question_type: '',
+            difficulty_min: '', difficulty_max: '', comprehension_difficulty_min: '', comprehension_difficulty_max: '',
+            is_error_prone: '', source: '',
+        });
         window.PaperStore.keywordRules = [];
         KnowledgePointState.setFilter('paper', {knowledge_point_codes:[], knowledge_point_mode:'any', knowledge_point_role:'main',
             knowledge_point_status:'all', knowledge_point_unlabeled:false});
@@ -887,9 +912,7 @@
             params.append('qtype', f.question_type);
             params.append('question_type', f.question_type);
         }
-        if (f.difficulty) {
-            params.append('difficulty', f.difficulty);
-        }
+        Object.entries(getPaperCandidateFilters(f)).forEach(([key, value]) => params.append(key, value));
         if (f.keyword) {
             params.append('q', f.keyword);
             params.append('search', f.keyword);
@@ -1013,17 +1036,18 @@
             qTypeOptions += `<option value="${escapeHtml(t.value)}" ${f.question_type === t.value ? 'selected' : ''}>${escapeHtml(t.label)}</option>`;
         });
 
-        // 5. Build Difficulty options
-        let diffOptions = `<option value="">全部难度</option>`;
-        const difficulties = metadata.difficulties || [
-            { value: 'easy', label: '普通题' },
-            { value: 'easy_error', label: '易错题' },
-            { value: 'medium', label: '挑战题' },
-            { value: 'hard', label: '强基题' }
-        ];
-        difficulties.forEach(d => {
-            diffOptions += `<option value="${escapeHtml(d.value)}" ${f.difficulty === d.value ? 'selected' : ''}>${escapeHtml(d.label)}</option>`;
-        });
+        const ratingRange = (id, field, label, values, rateLabel) => {
+            const select = (bound, name) => {
+                const key = `${field}_${bound.toLowerCase()}`;
+                const options = values.map(value =>
+                    `<option value="${value}" ${f[key] === String(value) ? 'selected' : ''}>${rateLabel(value)}</option>`).join('');
+                return `<select id="${id}${bound}" aria-label="${label}${name}" class="glass-select"
+                    onchange="onPaperFilterChange('${key}', this.value)"><option value="">${name}不限</option>${options}</select>`;
+            };
+            return `<fieldset class="question-rating-range"><legend>${label}</legend><div>
+                ${select('Min', '下限')}<span aria-hidden="true">至</span>${select('Max', '上限')}
+            </div></fieldset>`;
+        };
 
         container.innerHTML = `
             <div class="question-filter-anchor">
@@ -1033,7 +1057,7 @@
                     <button type="button" id="togglePaperMetaBtn" class="glass-btn" onclick="togglePaperConfiguration('meta')" aria-controls="paperMetaDetails" aria-expanded="${Boolean(window.PaperStore.isMetaExpanded)}">试卷信息</button>
                     <button type="button" id="togglePaperAiBtn" class="glass-btn" onclick="togglePaperConfiguration('ai')" aria-controls="paperAiDetails" aria-expanded="${Boolean(window.PaperStore.isAiExpanded)}"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> AI 选题</button>
                 </div>
-                <div id="paperFilterConditions" class="bank-filter-conditions paper-filter-conditions" role="group" aria-label="组卷关键词条件" hidden></div>
+                <div id="paperFilterConditions" class="bank-filter-conditions paper-filter-conditions" role="group" aria-label="组卷筛选条件" hidden></div>
                 <section id="paperAdvancedFilters" class="question-filter-popover" aria-labelledby="paperFilterHeading" tabindex="-1" ${window.PaperStore.isFilterCollapsed ? 'hidden' : ''}>
                     <header class="question-filter-popover-heading">
                         <h2 id="paperFilterHeading">筛选试题</h2>
@@ -1046,7 +1070,14 @@
                             <label>章节<select id="paperFilterChapter" class="glass-select" onchange="onPaperFilterChange('chapter', this.value)" ${isChapterDisabled ? 'disabled' : ''}>${chapterOptions}</select></label>
                             <label>小节<select id="paperFilterKnowledge" class="glass-select" onchange="onPaperFilterChange('knowledge', this.value)" ${isKnowledgeDisabled ? 'disabled' : ''}>${knowledgeOptions}</select></label>
                             <label>题型<select id="paperFilterType" class="glass-select" onchange="onPaperFilterChange('question_type', this.value)">${qTypeOptions}</select></label>
-                            <label>难度<select id="paperFilterDifficulty" class="glass-select" onchange="onPaperFilterChange('difficulty', this.value)">${diffOptions}</select></label>
+                            <label>易错题<select id="paperFilterErrorProne" class="glass-select" onchange="onPaperFilterChange('is_error_prone', this.value)">
+                                <option value="">全部题目</option>
+                                <option value="true" ${f.is_error_prone === 'true' ? 'selected' : ''}>易错题</option>
+                                <option value="false" ${f.is_error_prone === 'false' ? 'selected' : ''}>未标记易错</option>
+                            </select></label>
+                            <label>来源<input id="paperFilterSource" type="search" class="glass-input" placeholder="搜索来源" value="${escapeHtml(f.source)}"></label>
+                            ${ratingRange('paperFilterDifficulty', 'difficulty', '综合难度', questionDifficultyRatings, getDifficultyText)}
+                            ${ratingRange('paperFilterComprehension', 'comprehension_difficulty', '题目理解难度', [1, 2, 3, 4, 5], level => `${level} 级`)}
                             <div id="paperKnowledgePointPicker" class="mb-knowledge-point-field"></div>
                         </div>
                         <div class="bank-keyword-filters" role="group" aria-labelledby="paperKeywordHeading">
@@ -1080,6 +1111,10 @@
         const keywordInput = document.getElementById('paperFilterKeyword');
         bindQuestionSearchInput(keywordInput, immediate => window.onPaperFilterChange('keyword', keywordInput.value, immediate),
             suspendPaperSearch);
+        const sourceInput = document.getElementById('paperFilterSource');
+        bindQuestionSearchInput(sourceInput, immediate => window.onPaperFilterChange('source', sourceInput.value, immediate),
+            suspendPaperSearch);
+        syncPaperRatingBounds();
         mountPaperSearchRules();
         mountKnowledgePointPicker('paper', document.getElementById('paperKnowledgePointPicker'));
         if (typeof window.renderSubKnowledgeOptions === 'function') window.renderSubKnowledgeOptions('paper', f.sub_knowledge || []);
@@ -1148,7 +1183,13 @@
         }
     }
 
-    window.onPaperFilterChange = function (key, value, immediate = key !== 'keyword') {
+    function syncPaperRatingBounds() {
+        for (const prefix of ['paperFilterDifficulty', 'paperFilterComprehension']) {
+            syncQuestionRatingBounds(document.getElementById(prefix + 'Min'), document.getElementById(prefix + 'Max'));
+        }
+    }
+
+    window.onPaperFilterChange = function (key, value, immediate = key !== 'keyword' && key !== 'source') {
         const f = window.PaperStore.filters;
         f[key] = value;
         if (key === 'compulsory') {
@@ -1162,6 +1203,7 @@
             if (typeof window.renderSubKnowledgeOptions === 'function') window.renderSubKnowledgeOptions('paper', []);
             renderKnowledgePointPicker('paper');
         }
+        if (key.endsWith('_min') || key.endsWith('_max')) syncPaperRatingBounds();
         reloadPaperFilterResults(immediate);
     };
 
@@ -1304,6 +1346,18 @@
         })).filter(rule => rule.keyword);
     }
 
+    function getPaperCandidateFilters(filters) {
+        const result = {};
+        for (const key of ['difficulty_min', 'difficulty_max', 'comprehension_difficulty_min', 'comprehension_difficulty_max']) {
+            if (filters[key]) result[key] = filters[key];
+        }
+        if (filters.source?.trim()) result.source = filters.source.trim();
+        if (filters.is_error_prone === 'true' || filters.is_error_prone === 'false') {
+            result.is_error_prone = filters.is_error_prone === 'true';
+        }
+        return result;
+    }
+
     function getPaperAiSelectionRequest() {
         const store = window.PaperStore;
         const f = store.filters;
@@ -1320,7 +1374,7 @@
             chapter: f.chapter,
             knowledge: f.knowledge,
             question_type: f.question_type,
-            difficulty: f.difficulty,
+            ...getPaperCandidateFilters(f),
             keyword: f.keyword,
             search_rules: activePaperSearchRules(),
             ...KnowledgePointState.filter('paper')
@@ -1964,7 +2018,7 @@
             const cartItem = cart.find(it => it.id === q.id);
             const currentScore = cartItem ? cartItem.score : (q.question_type === 'detailed_answer' ? 12 : 5);
             const qTypeLabel = getQuestionTypeCn(q.question_type);
-            const diffTag = getDifficultyBadge(q.difficulty);
+            const diffTag = window.getDifficultyBadge(q.difficulty, questionIsErrorProne(q));
             const usageCount = q.usage_count || 0;
             const questionSource = typeof q.source === 'string' ? q.source.trim() : '';
             seedPaperAnswerCache(q);
@@ -2173,8 +2227,9 @@
         validCartStats.forEach(item => {
             const q = window.PaperStore.questionsMap[item.id];
             if (q) {
-                if (q.difficulty === 'easy' || q.difficulty === 'normal') easyCount++;
-                else if (q.difficulty === 'hard' || q.difficulty === 'qiangji') hardCount++;
+                const rating = Number(normalizeQuestionDifficulty(q.difficulty));
+                if (rating && rating <= 2) easyCount++;
+                else if (rating >= 4.5) hardCount++;
                 else medCount++;
             }
         });
@@ -5030,51 +5085,6 @@
             detailed_answer: '解答题'
         };
         return Object.prototype.hasOwnProperty.call(map, type) ? map[type] : type;
-    }
-
-    function getDifficultyBadge(diff) {
-        if (!diff) return '';
-        let label = diff;
-        let colorClass = '';
-        if (window.systemMetadata && Array.isArray(window.systemMetadata.difficulties)) {
-            const found = window.systemMetadata.difficulties.find(d => d.value === diff);
-            if (found) {
-                label = found.label;
-                if (found.color) {
-                    colorClass = found.color;
-                }
-            }
-        } else {
-            const fallbackMap = {
-                easy: '普通题',
-                easy_error: '易错题',
-                medium: '挑战题',
-                challenge: '挑战题',
-                hard: '强基题',
-                qiangji: '强基题'
-            };
-            label = fallbackMap[diff] || diff;
-        }
-
-        if (!colorClass) {
-            if (typeof window.getDifficultyColor === 'function') {
-                colorClass = window.getDifficultyColor(diff);
-            } else if (diff === 'easy' || diff === 'normal') {
-                colorClass = 'text-blue-600 bg-blue-50 border border-blue-200/60 dark:bg-blue-900/30 dark:text-blue-300';
-            } else if (diff === 'easy_error') {
-                colorClass = 'text-green-600 bg-green-50 border border-green-200/60 dark:bg-green-900/30 dark:text-green-300';
-            } else if (diff === 'hard' || diff === 'qiangji') {
-                colorClass = 'text-purple-600 bg-purple-50 border border-purple-200/60 dark:bg-purple-900/30 dark:text-purple-300';
-            } else if (diff === 'challenge') {
-                colorClass = 'text-red-600 bg-red-50 border border-red-200/60 dark:bg-red-900/30 dark:text-red-300';
-            } else {
-                colorClass = 'text-slate-600 bg-slate-100 border border-slate-200/60';
-            }
-        }
-
-        const cleanLabel = String(label || '').replace(/[\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD00-\uDFFF]/g, '').trim();
-        colorClass = window.MathBankSafe.safeClassList(colorClass, 'text-slate-600 bg-slate-100 border border-slate-200/60');
-        return `<span class="px-2 py-0.5 rounded-lg text-xs font-semibold ${colorClass}">${escapeHtml(cleanLabel)}</span>`;
     }
 
     const figureLayoutWrites = Object.create(null);

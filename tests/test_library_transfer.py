@@ -64,7 +64,8 @@ def share(tmp_path):
         db.add_all([platform, local])
         first = Question(id=1, content='<!-- MathBank source attribution:\n新高掌\n-->\n\n先看图 ![图](/static/uploads/figure.png) 然后见例1.2。\n`![字面](/static/uploads/figure.png)`',
             source="新高掌 | 例1.1", answer_markdown="见《赵礼显》例1.3。", review="点评 ![图](/static/uploads/review.png)",
-            association_group_id="shared-group", difficulty="challenge", tags="复习,图像", tikz_code=r"\begin{tikzpicture}\end{tikzpicture}",
+            association_group_id="shared-group", difficulty="4.5",
+            is_error_prone=True, comprehension_difficulty=2, tags="复习,图像", tikz_code=r"\begin{tikzpicture}\end{tikzpicture}",
             figure_align="center", figure_size="large", figure_align_custom=True,
             usage_count=9, created_at=datetime(2025, 8, 1, 12, 30))
         first.image_paths = ["/static/uploads/figure.png", "/static/uploads/review.png", "/static/uploads/hidden.jpg"]
@@ -119,17 +120,27 @@ def test_share_contains_one_hashed_scoped_source_catalog_not_per_question(share)
     with zipfile.ZipFile(package) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         records = json.loads(archive.read("questions.json"))
-        assert manifest["format_version"] == 1 and manifest["content_sources_included"] is True
+        assert manifest["format_version"] == transfer.FORMAT_VERSION and manifest["content_sources_included"] is True
         for name, data in expected.items():
             assert archive.namelist().count(name) == 1 and archive.read(name) == data
             entry = next(x for x in manifest["files"] if x["name"] == name)
             assert entry == {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         assert all("content_sources" not in row for row in records)
-    assert transfer.inspect_library_zip(package) == {"question_count": 2, "image_count": 3, "format_version": 1}
+        assert (records[0]["difficulty"], records[0]["is_error_prone"], records[0]["comprehension_difficulty"]) == ("4.5", True, 2)
+    assert transfer.inspect_library_zip(package) == {"question_count": 2, "image_count": 3, "format_version": transfer.FORMAT_VERSION}
 
 
 def test_old_share_without_source_documents_still_validates_and_imports(share, tmp_path):
     package, _ = share
+
+    def legacy_records(records):
+        records[0]["difficulty"] = "easy_error"
+        records[1]["difficulty"] = "历史自定义"
+        for record in records:
+            record.pop("is_error_prone")
+            record.pop("comprehension_difficulty")
+
+    rewrite_zip(package, mutate_manifest=lambda value: value.update(format_version=1), mutate_records=legacy_records)
     with zipfile.ZipFile(package) as archive:
         entries = {name: archive.read(name) for name in archive.namelist()}
     for name in ("content_sources.json", "CONTENT_SOURCES.txt"):
@@ -144,6 +155,9 @@ def test_old_share_without_source_documents_still_validates_and_imports(share, t
     assert transfer.inspect_library_zip(package)["question_count"] == 2
     with isolated_db(tmp_path / "old-share.db") as db:
         assert transfer.import_library_zip(db, package, uploads_dir=tmp_path / "uploads")["imported_count"] == 2
+        first, second = db.query(Question).order_by(Question.id).all()
+        assert (first.difficulty, first.is_error_prone, first.comprehension_difficulty) == ("3", True, None)
+        assert (second.difficulty, second.is_error_prone, second.comprehension_difficulty) == ("历史自定义", None, None)
 
 
 @pytest.mark.parametrize("kind", ("missing", "hash", "invalid_json", "invalid_text", "flag", "unlisted"))
@@ -367,7 +381,7 @@ def test_builtin_versions_roundtrip_preserves_identity_and_historical_mirrors(tm
         assert transfer.export_library_zip(db, package, uploads_dir=uploads, active_version=source_version) == {
             "question_count": 1, "image_count": 0,
         }
-    assert transfer.inspect_library_zip(package) == {"question_count": 1, "image_count": 0, "format_version": 1}
+    assert transfer.inspect_library_zip(package) == {"question_count": 1, "image_count": 0, "format_version": transfer.FORMAT_VERSION}
     with zipfile.ZipFile(package) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         records = json.loads(archive.read("questions.json"))
@@ -940,7 +954,7 @@ def test_prepared_import_validates_images_once_and_preserves_original_bytes(shar
     with transfer.prepare_library_import(package, workspace_dir=workspace, progress=report) as prepared:
         summary = prepared.summary
         summary["question_count"] = 999
-        assert prepared.summary == {"question_count": 2, "image_count": 3, "format_version": 1}
+        assert prepared.summary == {"question_count": 2, "image_count": 3, "format_version": transfer.FORMAT_VERSION}
         with isolated_db(tmp_path / "prepared.db") as db:
             result = transfer.import_library_zip(db, package, uploads_dir=uploads, prepared=prepared, progress=report)
             assert result["imported_count"] == db.query(Question).count() == 2

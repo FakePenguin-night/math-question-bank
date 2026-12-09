@@ -620,7 +620,7 @@ def test_real_project_raw_response_history_retains_each_complete_packet_and_exac
 def compact_response_rows(payload, *, path=2):
     from mathbank.curriculums import DEFAULT_DIFFICULTIES, DEFAULT_QUESTION_TYPES
     type_code = sorted(row["value"] for row in DEFAULT_QUESTION_TYPES).index("detailed_answer")
-    difficulty_code = sorted(row["value"] for row in DEFAULT_DIFFICULTIES).index("normal")
+    difficulty_code = sorted(row["value"] for row in DEFAULT_DIFFICULTIES).index("3")
     items = json.loads(payload["messages"][1]["content"])["items"]
     return {"items": [[item["key"], type_code, difficulty_code, path] for item in reversed(items)]}
 

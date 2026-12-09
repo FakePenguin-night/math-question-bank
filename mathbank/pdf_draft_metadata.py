@@ -26,22 +26,24 @@ from .pdf_legacy_parse import completion_request_binding
 from .pdf_split_parallel import pdf_split_request_slot
 from .pdf_vision_request import completion_content, collected_usage
 from .prompts import CLASSIFICATION_PRIORITY_RULE, build_curriculum_text
+from .question_difficulty import AI_RATING_RULE, canonical_rating, normalize_import_ratings
 from .source_review_results import parse_review_response
 from .task_manager import TaskCancelled
 
 
 SCHEMA = "mathbank.pdf-draft-metadata.v1"
-PROMPT_VERSION = "pdf-draft-metadata.v3"
+PROMPT_VERSION = "pdf-draft-metadata.v4"
 CARD_INPUT_VERSION = "classification-input.v2"
 ANSWER_INPUT_VERSION = "classification-input.v3"
 MAX_OUTPUT_TOKENS = 32768
 MAX_MESSAGE_CHARACTERS = 500_000
-TRANSPORT_VERSION = "pdf-draft-metadata.compact.v4"
+TRANSPORT_VERSION = "pdf-draft-metadata.compact.v5"
 PARALLEL_MIN_CARDS = 12
 PARALLEL_MIN_GROUP_CARDS = 6
 AUTO_PARALLEL_MIN_CARDS = 32
 AUTO_PARALLEL_MIN_CHARACTERS = 12_000
-_FIELDS = ("question_type", "difficulty", "category_compulsory", "category_chapter", "category_knowledge")
+_RATING_FIELDS = ("is_error_prone", "comprehension_difficulty")
+_FIELDS = ("question_type", "difficulty", "category_compulsory", "category_chapter", "category_knowledge", *_RATING_FIELDS)
 _POINT_FIELDS = ("knowledge_points", "knowledge_point_warnings", "knowledge_point_diagnostics")
 _ALLOWED = frozenset(("id", *_FIELDS, "knowledge_points"))
 _TYPES = frozenset(row["value"] for row in DEFAULT_QUESTION_TYPES)
@@ -356,7 +358,7 @@ def _compact_rows(parsed, records, curriculum, aliases):
         if not row or type(row[0]) is not int or row[0] not in identifiers:
             raise ValueError("元数据短行题卡序号未知。")
         value = {"id": identifiers[row[0]]}
-        if (len(row) not in (4, 5) or any(type(code) is not int for code in row[1:4])
+        if (len(row) not in (4, 5, 7) or any(type(code) is not int for code in row[1:4])
                 or row[1] not in types or row[2] not in difficulties or row[3] not in paths):
             # An invalid row is repaired only for this card, and never adopted.
             expanded.append(value)
@@ -364,8 +366,10 @@ def _compact_rows(parsed, records, curriculum, aliases):
         book, chapter, knowledge = paths[row[3]]
         value.update(question_type=types[row[1]], difficulty=difficulties[row[2]],
             category_compulsory=book, category_chapter=chapter, category_knowledge=knowledge)
-        if len(row) == 5:
+        if len(row) >= 5:
             value["knowledge_points"] = deepcopy(row[4])
+        if len(row) == 7:
+            value.update(zip(_RATING_FIELDS, row[5:]))
         expanded.append(value)
     return {"items": expanded}
 
@@ -398,6 +402,7 @@ def build_pdf_draft_metadata_messages(plan, curriculum, *, requested_ids=None, c
         "[EXTRACTED_ORIGINAL]只是历史协议前缀，不是考查依据或教师确认。"
         "未提供解析时不得猜测原解使用的方法或据此补辅助考点。"
         "本请求没有提供图片像素；图片路径不等于看到了图，不能猜测图中条件、性质或方法。"
+        + AI_RATING_RULE
         + CLASSIFICATION_PRIORITY_RULE
         + build_ai_knowledge_prompt(knowledge_catalog)
     )
@@ -409,8 +414,8 @@ def build_pdf_draft_metadata_messages(plan, curriculum, *, requested_ids=None, c
             + _json(catalogue)
             + "\n题型码：" + _json(dict(enumerate(sorted(_TYPES))))
             + "；难度码：" + _json(dict(enumerate(sorted(_DIFFICULTIES))))
-            + '\n只输出JSON：{"items":[[key,题型码,难度码,路径码,knowledge_points数组]]}。'
-              "key为输入题卡的整数序号，恰好覆盖所有输入key；只用上述整数码。"
+            + '\n只输出JSON：{"items":[[key,题型码,难度码,路径码,knowledge_points数组,is_error_prone,comprehension_difficulty]]}。'
+              "key为输入题卡的整数序号，恰好覆盖所有输入key；题型、综合难度和路径只用上述整数码。"
               "不返回题文、答案、图片路径、来源核验、说明文字或其他字段。"
         )
     else:
@@ -420,7 +425,7 @@ def build_pdf_draft_metadata_messages(plan, curriculum, *, requested_ids=None, c
             + "；难度：" + ",".join(sorted(_DIFFICULTIES))
             + '\n只输出JSON：{"items":[{"id":"输入id","question_type":"题型",'
               '"difficulty":"难度","category_compulsory":"目录册别","category_chapter":"目录章节",'
-              '"category_knowledge":"真实小节或空字符串","knowledge_points":[]}]}。'
+              '"category_knowledge":"真实小节或空字符串","is_error_prone":null,"comprehension_difficulty":null,"knowledge_points":[]}]}。'
               "只允许上述字段；不返回source_number、content、answer_markdown、图片路径、来源核验或说明文字。"
         )
     data = {"input_sha256": plan["input_sha256"],
@@ -496,13 +501,17 @@ def _parse_rows(parsed, records, curriculum, knowledge_catalog=None, *, plan=Non
         elif set(row) - _ALLOWED:
             invalid[identifier] = "unexpected_metadata_fields"
         elif (not isinstance(row.get("question_type"), str) or row["question_type"] not in _TYPES
-                or not isinstance(row.get("difficulty"), str) or row["difficulty"] not in _DIFFICULTIES):
+                or canonical_rating(row.get("difficulty")) is None):
             invalid[identifier] = "invalid_type_or_difficulty"
         elif isinstance(explicit_type, str) and explicit_type in _TYPES and row["question_type"] != explicit_type:
             invalid[identifier] = "explicit_source_type_conflict"
         else:
             original = deepcopy(row)
             metadata = {key: deepcopy(row[key]) for key in _FIELDS if key in row}
+            normalize_import_ratings(metadata)
+            for field in _RATING_FIELDS:
+                if field not in original and not metadata[field]:
+                    metadata.pop(field)
             normalize_import_classifications([metadata], curriculum)
             # Validate exactly the fields sent in this card's request.
             # Unbound/generated answers and unprovided reviews cannot become

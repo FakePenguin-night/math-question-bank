@@ -67,6 +67,8 @@ def candidate_prompt_items(questions, *, status_scope="all"):
         items.append({
             "id": question.id, "question_type": question.question_type,
             "difficulty_label": question.difficulty, "usage_count": question.usage_count or 0,
+            "is_error_prone": getattr(question, "is_error_prone", None),
+            "comprehension_difficulty": getattr(question, "comprehension_difficulty", None),
             "source": (question.source or "")[:240],
             "chapter_hint": (question.category_chapter or "")[:120],
             "knowledge_hint": (question.category_knowledge or "")[:120],

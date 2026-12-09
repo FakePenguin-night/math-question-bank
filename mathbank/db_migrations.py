@@ -17,10 +17,37 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 
 from mathbank.paths import SCHEMA_SNAPSHOT_DIR
+from mathbank.question_difficulty import LEGACY_RATINGS
 from mathbank.sub_knowledge import normalize_sub_knowledge
 
 
-LATEST_SCHEMA_VERSION = 16
+LATEST_SCHEMA_VERSION = 17
+
+
+def _upgrade_question_ratings(connection):
+    columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(questions)")}
+    if "difficulty" not in columns:
+        connection.exec_driver_sql("ALTER TABLE questions ADD COLUMN difficulty VARCHAR(50) DEFAULT '3'")
+    if "is_error_prone" not in columns:
+        connection.exec_driver_sql("ALTER TABLE questions ADD COLUMN is_error_prone BOOLEAN")
+    if "comprehension_difficulty" not in columns:
+        connection.exec_driver_sql("ALTER TABLE questions ADD COLUMN comprehension_difficulty INTEGER")
+    connection.exec_driver_sql(
+        "UPDATE questions SET is_error_prone = 1 WHERE difficulty = 'easy_error' AND is_error_prone IS NULL"
+    )
+    connection.exec_driver_sql(
+        "UPDATE questions SET difficulty = ? WHERE difficulty = ?",
+        [(rating, label) for label, rating in LEGACY_RATINGS.items()],
+    )
+
+
+def _upgrade_v16_question_ratings(engine: Engine) -> None:
+    with engine.begin() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        _upgrade_question_ratings(connection)
+        connection.exec_driver_sql(f"PRAGMA user_version={LATEST_SCHEMA_VERSION}")
+
+
 LEGACY_REQUIRED_TABLES = {
     "questions",
     "question_curriculums",
@@ -1000,6 +1027,7 @@ def _rebuild_relationship_tables(engine: Engine) -> dict[str, int]:
             if violations:
                 raise RuntimeError(f"迁移后仍存在外键异常: {violations[:5]}")
 
+            _upgrade_question_ratings(connection)
             connection.exec_driver_sql(f"PRAGMA user_version={LATEST_SCHEMA_VERSION}")
             connection.exec_driver_sql("COMMIT")
             transaction_started = False
@@ -1045,6 +1073,7 @@ def _upgrade_derived_schema(engine: Engine) -> dict[str, int]:
                 _ensure_question_fingerprint_table(connection)
             )
             _validate_figure_layout_schema(connection)
+            _upgrade_question_ratings(connection)
             connection.exec_driver_sql(f"PRAGMA user_version={LATEST_SCHEMA_VERSION}")
             connection.exec_driver_sql("COMMIT")
             transaction_started = False
@@ -1119,6 +1148,7 @@ def _upgrade_v6_or_v7_fingerprint_schema(
             question_order_stats = _ensure_question_order_schema(connection)
             _ensure_library_import_receipts(connection)
             _validate_figure_layout_schema(connection)
+            _upgrade_question_ratings(connection)
             connection.exec_driver_sql(f"PRAGMA user_version={LATEST_SCHEMA_VERSION}")
             connection.exec_driver_sql("COMMIT")
             transaction_started = False
@@ -1186,6 +1216,9 @@ def migrate_database(
             engine,
             from_version=current,
         )
+    elif current == 16:
+        _upgrade_v16_question_ratings(engine)
+        stats = {}
     else:
         stats = _upgrade_derived_schema(engine)
     return {

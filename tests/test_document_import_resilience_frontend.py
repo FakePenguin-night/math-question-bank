@@ -210,7 +210,7 @@ const card=document.getElementById('parsed-card-0');
 assert.equal(card.querySelector('.card-compulsory').value,'必修一');
 assert.equal(card.querySelector('.card-chapter').value,'集合');
 assert.equal(card.querySelector('.card-knowledge').value,'集合的概念');
-assert.equal(card.querySelector('.card-difficulty').value,'challenge');
+assert.equal(card.querySelector('.card-difficulty').value,'5');
 assert.equal(card.querySelector('.card-qtype').value,'detailed_answer');
 window.MathBankDocumentImportSession.flush();
 let saved=JSON.parse(storage.get('mathbank_document_import_session_v1')).questions[0];
@@ -221,7 +221,7 @@ window.systemMetadata={question_types:[{value:'single_choice',label:'单选'}],d
 window.MathBankDocumentImportSession.refreshCatalogs();window.MathBankDocumentImportSession.flush();
 saved=JSON.parse(storage.get('mathbank_document_import_session_v1')).questions[0];
 assert.equal(saved.category_compulsory,'必修一');assert.equal(saved.category_chapter,'集合');
-assert.equal(saved.category_knowledge,'集合的概念');assert.equal(saved.difficulty,'challenge');
+assert.equal(saved.category_knowledge,'集合的概念');assert.equal(saved.difficulty,'5');
 assert.equal(saved.question_type,'detailed_answer');assert.equal(saved.source,'目录等待期间的新来源');
 window.MathBankDocumentImportSession.clear();
 """

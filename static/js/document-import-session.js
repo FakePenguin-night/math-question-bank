@@ -8,6 +8,11 @@
         question_type: 'qtype', difficulty: 'difficulty', source: 'source',
         category_compulsory: 'compulsory', category_chapter: 'chapter', category_knowledge: 'knowledge'
     };
+    const ratingFields = ['difficulty', 'is_error_prone', 'comprehension_difficulty'];
+    const touchedRatings = new WeakMap();
+    function hasConfirmedRating(question, field) {
+        return question?.saved === true || question?.document_import_confirmed_ratings?.includes(field);
+    }
     const clone = value => JSON.parse(JSON.stringify(value));
     let state = null;
     let saveTimer = null;
@@ -82,6 +87,11 @@
                     const input = card.querySelector(`.card-${selector}`);
                     if (input) snapshot[name] = input.value;
                 });
+                Object.assign(snapshot, readParsedRatingExtras(card));
+                const touched = touchedRatings.get(card);
+                if (touched) snapshot.document_import_confirmed_ratings = [
+                    ...new Set([...(snapshot.document_import_confirmed_ratings || []), ...touched])
+                ];
                 const checkbox = card.querySelector('.card-select-checkbox');
                 if (checkbox) snapshot.document_import_selected = checkbox.checked;
             }
@@ -210,7 +220,7 @@
         return question?.project_card_id || question?.import_item_id || question?.source_item_id || '';
     }
 
-    const metadataFields = ['question_type', 'difficulty', 'category_compulsory', 'category_chapter', 'category_knowledge'];
+    const metadataFields = ['question_type', ...ratingFields, 'category_compulsory', 'category_chapter', 'category_knowledge'];
 
     function mergeKnowledgePointSuggestions(current, incoming) {
         const labels = window.KnowledgePointState.normalize(current);
@@ -251,9 +261,14 @@
             result.knowledge_points = mergeKnowledgePointSuggestions(current.knowledge_points, incoming.knowledge_points);
             result.knowledge_point_warnings = clone(incoming.knowledge_point_warnings || []);
         }
-        ['question_type', 'difficulty'].forEach(field => {
-            if (original && same(field) && incoming[field] !== undefined) result[field] = incoming[field];
-        });
+        if (original && same('question_type') && incoming.question_type !== undefined) {
+            result.question_type = incoming.question_type;
+        }
+        for (const field of ratingFields) {
+            if (original && same(field) && !hasConfirmedRating(current, field) && incoming[field] != null) {
+                result[field] = incoming[field];
+            }
+        }
         if (!keepPath) {
             path.forEach(field => { if (incoming[field] !== undefined) result[field] = incoming[field]; });
             if (incoming.classification_review) {
@@ -376,6 +391,9 @@
                 return retained;
             }
             const accepted = {...question, document_import_selected: current[index].document_import_selected};
+            for (const field of ratingFields) {
+                if (hasConfirmedRating(current[index], field) || question[field] == null) accepted[field] = current[index][field];
+            }
             if (current[index].saved_id) accepted.saved_id = current[index].saved_id;
             if (current[index].savedSnapshot) {
                 accepted.savedSnapshot = clone(current[index].savedSnapshot);
@@ -435,7 +453,8 @@
             'category_compulsory', 'category_chapter', 'category_knowledge', 'tikz_code', 'tikz_reference_image_path'];
         const result = text.map(field => String(question?.[field] || ''));
         ['image_paths', 'content_tikz_assets', 'answer_tikz_assets'].forEach(field => result.push(question?.[field] || []));
-        result.push(question?.knowledge_points || []);
+        result.push(questionIsErrorProne(question || {}), question?.comprehension_difficulty ?? null,
+            question?.document_import_confirmed_ratings || [], question?.knowledge_points || []);
         result.push(question?.image_layouts || {}, question?.figure_align || '', question?.figure_size || '',
             question?.figure_align_custom === true);
         // A teacher's classification confirmation is itself a correction even
@@ -458,6 +477,9 @@
         const content = document.createElement('pre');content.className = 'whitespace-pre-wrap break-words max-h-60 overflow-auto my-2';
         content.textContent = (metadataOnly ? '' : String(candidate.content || '') + '\n\n答案与解析：\n' + String(candidate.answer_markdown || '') + '\n\n') +
             '分类建议：' + [candidate.category_compulsory, candidate.category_chapter, candidate.category_knowledge].filter(Boolean).join(' / ')
+            + '\n综合难度：' + getDifficultyText(candidate.difficulty)
+            + (questionIsErrorProne(candidate) ? ' · 易错' : '')
+            + (candidate.comprehension_difficulty ? ' · 题目理解难度 ' + candidate.comprehension_difficulty : '')
             + '\n知识点建议：' + (candidate.knowledge_points || []).map(item => item.name || item.code).join('、');
         panel.appendChild(content);
         panel.appendChild(projectButton(metadataOnly ? '采用分类建议' : '采用本次候选', () => {
@@ -480,6 +502,12 @@
                         reason_codes: [], message: '分类已匹配。', confirmed_by: 'metadata'};
                 }
                 delete adopted.project_incoming_candidate;
+            }
+            for (const field of ratingFields) {
+                if (hasConfirmedRating(next[index], field) || candidate[field] == null) adopted[field] = next[index][field];
+            }
+            if (next[index].document_import_confirmed_ratings) {
+                adopted.document_import_confirmed_ratings = clone(next[index].document_import_confirmed_ratings);
             }
             if (verification) {
                 candidate.pdf_source_verification.filter(field => verificationFields.includes(field)).forEach(field => {
@@ -975,7 +1003,9 @@
             if (!Object.prototype.hasOwnProperty.call(question, name)) return;
             const input = card.querySelector(`.card-${selector}`);
             if (!input) return;
-            const value = String(question[name] || '');
+            const value = name === 'difficulty'
+                ? normalizeQuestionDifficulty(question[name])
+                : String(question[name] || '');
             if (typeof input.tagName === 'string' && input.tagName.toLowerCase() === 'select') {
                 addOption(input, value);
                 input.disabled = false;
@@ -1359,6 +1389,17 @@
         }
     });
     document.addEventListener('change', event => {
+        const card = event.target.closest?.('#parsedCardsContainer [id^="parsed-card-"]');
+        if (card) {
+            const field = event.target.matches('.card-difficulty') ? 'difficulty'
+                : event.target.matches('.card-is-error-prone') ? 'is_error_prone'
+                    : event.target.matches('.card-comprehension-difficulty') ? 'comprehension_difficulty' : '';
+            if (field) {
+                const touched = touchedRatings.get(card) || new Set();
+                touched.add(field);
+                touchedRatings.set(card, touched);
+            }
+        }
         if (event.target.closest?.('#parsedCardsContainer')) saveSoon();
     });
     window.addEventListener('pagehide', flush);

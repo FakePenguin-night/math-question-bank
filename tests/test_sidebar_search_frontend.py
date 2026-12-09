@@ -46,7 +46,8 @@ class Element {
   removeAttribute(name) {delete this.attributes[name];}
   scrollTo() {}
 }
-const ids=['searchInput','filterType','filterDifficulty','filterCompulsory','filterChapter',
+const ids=['searchInput','filterType','filterDifficultyMin','filterDifficultyMax','filterComprehensionMin',
+  'filterComprehensionMax','filterErrorProne','filterCompulsory','filterChapter',
   'filterKnowledge','filterSource','filterSort','questionsList','sidebarTab-bank','sidebarTab-drafts'];
 const nodes=Object.fromEntries(ids.map(id=>[id,new Element()]));
 nodes.filterSort.value='desc';
@@ -121,17 +122,20 @@ assert.equal(requests.length,2);tick();assert.equal(requests.length,2);
 respond(requests.at(-1));await flush();
 // All existing explicit filter/sort paths call the same shipped list loader.
 for(const [id,value,param] of [['filterType','single_choice','qtype'],
-  ['filterDifficulty','medium','difficulty'],['filterSort','asc','sort'],
+  ['filterDifficultyMax','3.5','difficulty_max'],['filterDifficultyMin','2','difficulty_min'],
+  ['filterComprehensionMin','2','comprehension_difficulty_min'],['filterComprehensionMax','4','comprehension_difficulty_max'],
+  ['filterErrorProne','false','is_error_prone'],['filterSort','asc','sort'],
   ['filterCompulsory','必修一','compulsory'],['filterChapter','函数','chapter'],
   ['filterKnowledge','单调性','knowledge'],['filterSource','合成来源','source']]) {
   const count=requests.length;input('pending-'+id);nodes[id].value=value;
-  if (['filterType', 'filterDifficulty', 'filterSort'].includes(id)) {
+  if (['filterType', 'filterErrorProne', 'filterSort', ...bankRatingBoundIds].includes(id)) {
     currentBankPage=3;currentDraftPage=2;nodes[id].emit('change');
     assert.equal(parameters().get('page'),'1');assert.equal(currentDraftPage,1);
   } else {
     loadQuestions();
   }
   assert.equal(requests.length,count+1);assert.equal(parameters().get(param),value);
+  if (id === 'filterDifficultyMin') assert.equal(parameters().get('difficulty_max'),'3.5');
   tick();assert.equal(requests.length,count+1);respond(requests.at(-1));await flush();
 }
 input('pending-page');goToSidebarPage(3,'bank');

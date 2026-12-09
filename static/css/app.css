@@ -5966,7 +5966,19 @@ button[aria-disabled="true"]:hover,
 .bank-preview-content .paper-card { border: 0; box-shadow: none; border-radius: 0; min-height: 0; }
 .bank-document-body { padding: 14px 18px !important; }
 .bank-document-body #paperBadges { gap: 5px; }
-.bank-document-body #paperBadges span { font-size: 11px; font-weight: 500; }
+.bank-document-body #paperBadges .mb-kp-badges { display: contents; }
+.bank-document-body #paperBadges > span,
+.bank-document-body #paperBadges .mb-kp-badges > span {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    max-width: 100%;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+}
 .bank-document-body #paperContent { font-size: 17px; }
 .bank-document-body #paperAnalysisContent { font-size: 16px; }
 #sidebarPagination { padding: 5px 10px !important; }
@@ -6014,6 +6026,10 @@ button[aria-disabled="true"]:hover,
 .workspace-filter-grid :is(input,select,button) { min-height: 40px; width: 100%; padding: 8px 10px; border-radius: 10px; font-size: 14px; }
 .question-filter-scroll select { min-width: 0; max-width: 100%; overflow: hidden; }
 .question-scope-filters { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); align-content: start; gap: 8px; min-width: 0; }
+.question-rating-range { grid-column: 1 / -1; min-width: 0; margin: 0; padding: 0; border: 0; }
+.question-rating-range legend { margin-bottom: 4px; color: var(--text-secondary); font-size: 12px; }
+.question-rating-range > div { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+.question-rating-range > div > span { color: var(--text-secondary); font-size: 12px; }
 #paperMetaDetails :is(input, select) { color: var(--text-primary); font-weight: 500; }
 .paper-configuration-panel[hidden] { display: none; }
 .paper-ai-details { padding: 10px; border-top: 1px solid var(--workspace-border); }
@@ -6274,6 +6290,7 @@ button[aria-disabled="true"]:hover,
     .question-filter-popover .question-filter-action { min-height: 32px; }
     .question-filter-popover .question-filter-dismiss { min-width: 32px; }
     .question-filter-popover .question-scope-filters select,
+    .question-filter-popover .question-scope-filters :is(#filterSource, #paperFilterSource),
     .question-filter-popover .bank-keyword-rule :is(.glass-select,.glass-input),
     .question-filter-popover .bank-keyword-heading button,
     .question-filter-popover .bank-keyword-remove { min-height: 34px; padding-top: 5px; padding-bottom: 5px; }

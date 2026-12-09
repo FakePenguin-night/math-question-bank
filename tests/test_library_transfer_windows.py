@@ -70,7 +70,7 @@ def test_native_sharing_backup_images_download_and_restart_receipt(tasks_api, tm
     destination = tmp_path / "中文 空格 导出" / "题库 分享包.zip"
     destination.parent.mkdir()
     destination.write_bytes(download.content)
-    assert inspect_library_zip(destination) == {"question_count": 2, "image_count": 2, "format_version": 1}
+    assert inspect_library_zip(destination) == {"question_count": 2, "image_count": 2, "format_version": 2}
     with zipfile.ZipFile(destination) as package:
         manifest = json.loads(package.read("manifest.json"))
         for item in manifest["files"]:

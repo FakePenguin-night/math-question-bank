@@ -156,7 +156,9 @@ class Question(Base):
     category_compulsory = Column(String(100), default="", index=True)  # 必修/选修/选择性必修
     category_chapter = Column(String(100), default="", index=True)  # 章节
     category_knowledge = Column(String(100), default="", index=True)  # 知识点
-    difficulty = Column(String(50), default="medium", index=True)  # easy, medium, hard
+    difficulty = Column(String(50), default="3", index=True)
+    is_error_prone = Column(Boolean, nullable=True)
+    comprehension_difficulty = Column(Integer, nullable=True)
     source = Column(String(200), default="")  # 来源
     answer_markdown = Column(Text, default="")  # 答案与解析 (LaTeX + markdown)
     review = Column(Text, default="")  # 评述 (允许空白)
@@ -282,6 +284,8 @@ class Question(Base):
             "sub_knowledge": self.sub_knowledge_for_version(version_code) if sub_knowledge is None else sub_knowledge,
             "knowledge_points": [row.to_dict() for row in self.knowledge_points],
             "difficulty": self.difficulty,
+            "is_error_prone": self.is_error_prone,
+            "comprehension_difficulty": self.comprehension_difficulty,
             "source": self.source,
             "answer_markdown": self.answer_markdown,
             "has_answer": bool((self.answer_markdown or "").strip()),
@@ -317,6 +321,8 @@ class Question(Base):
                 for row in self.knowledge_points
             ],
             "difficulty": self.difficulty,
+            "is_error_prone": self.is_error_prone,
+            "comprehension_difficulty": self.comprehension_difficulty,
             "source": self.source,
             "has_answer": bool((self.answer_markdown or "").strip()),
             "association_group_id": self.association_group_id,

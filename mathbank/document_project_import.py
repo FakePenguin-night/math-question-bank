@@ -8,6 +8,7 @@ import json
 from fastapi import HTTPException
 from mathbank.database import DocumentImportReceipt
 from mathbank.document_projects import DocumentProjectError
+from mathbank.question_difficulty import LEGACY_RATINGS, canonical_rating
 
 _TEXT = ("content", "answer_markdown", "question_type", "difficulty", "source", "review",
          "category_compulsory", "category_chapter", "category_knowledge", "tikz_code",
@@ -18,6 +19,9 @@ _JSON = {"image_paths":[], "content_tikz_assets":[], "answer_tikz_assets":[],
 
 def import_payload_hash(values):
     normalized = {key:str(values.get(key) or "").strip() for key in _TEXT}
+    for key in ("is_error_prone", "comprehension_difficulty"):
+        if values.get(key) is not None:
+            normalized[key] = values[key]
     for key, default in _JSON.items():
         value = values.get(key)
         if value is None or value == "":
@@ -39,6 +43,18 @@ def import_payload_hash(values):
         normalized["tikz_reference_image_path"] = str(assets[0].get("reference_image_path") or "")
     return hashlib.sha256(json.dumps(normalized, ensure_ascii=False, sort_keys=True,
                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def _legacy_payload_matches(payload, digest):
+    if payload.get("comprehension_difficulty") is not None:
+        return False
+    rating = canonical_rating(payload.get("difficulty"))
+    marked = payload.get("is_error_prone") is True
+    return any(
+        import_payload_hash({**payload, "difficulty": label, "is_error_prone": None}) == digest
+        for label, mapped in LEGACY_RATINGS.items()
+        if mapped == rating and marked == (label == "easy_error")
+    )
 
 
 def project_import_guard(store_getter):
@@ -69,7 +85,7 @@ def prepare_project_import(db, store, project_id, card_id, revision, payload):
     digest = import_payload_hash(payload)
     receipt = db.query(DocumentImportReceipt).filter_by(project_id=project_id,card_id=card_id).first()
     if receipt:
-        if receipt.payload_sha256 != digest:
+        if receipt.payload_sha256 != digest and not _legacy_payload_matches(payload, receipt.payload_sha256):
             raise HTTPException(409, "该工程题卡已经入库；修改后请编辑原题，或另存为新的工程副本。")
         if receipt.question_id is None:
             raise HTTPException(410, "这张工程题卡对应的题目已被删除，未重复新建。")
@@ -79,8 +95,17 @@ def prepare_project_import(db, store, project_id, card_id, revision, payload):
         raise HTTPException(409, "工程修订尚未保存，请等待本地保存完成。")
     cards = (saved.get("payload") or {}).get("questions") or []
     matches = [row for row in cards if isinstance(row,dict) and row.get("project_card_id")==card_id]
-    if len(matches)!=1 or import_payload_hash(matches[0])!=digest:
+    if len(matches) != 1:
         raise HTTPException(409, "工程题卡内容已变化，请先保存并重新核对后入库。")
+    draft_card = matches[0]
+    draft_digest = import_payload_hash(draft_card)
+    if draft_digest != digest:
+        old_rating = draft_card.get("difficulty")
+        normalized_card = {**draft_card, "difficulty": canonical_rating(old_rating)}
+        if old_rating == "easy_error" and "is_error_prone" not in draft_card:
+            normalized_card["is_error_prone"] = True
+        if import_payload_hash(normalized_card) != digest:
+            raise HTTPException(409, "工程题卡内容已变化，请先保存并重新核对后入库。")
     return digest, None
 
 

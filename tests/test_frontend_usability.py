@@ -1688,7 +1688,10 @@ def test_bank_browser_uses_detail_first_layout_and_card_based_editor_dialog():
         "sidebarTopPanel",
         "searchInput",
         "filterType",
-        "filterDifficulty",
+        "filterDifficultyMin",
+        "filterDifficultyMax",
+        "filterComprehensionMin",
+        "filterComprehensionMax",
         "filterCompulsory",
         "filterChapter",
         "filterSource",
@@ -1986,6 +1989,9 @@ def test_paper_bank_stream_uses_server_pagination_and_latest_request_wins():
     fetch_start = paper_source.index("let bankQuestionsAbortController = null;")
     fetch_end = paper_source.index("// Render Full Paper Workspace", fetch_start)
     fetch_source = paper_source[fetch_start:fetch_end]
+    candidate_start = paper_source.index("    function getPaperCandidateFilters(")
+    candidate_end = paper_source.index("    function getPaperAiSelectionRequest(", candidate_start)
+    candidate_source = paper_source[candidate_start:candidate_end]
     filter_start = paper_source.index("function suspendPaperSearch()")
     filter_end = paper_source.index("function syncCanvasHeaderMeta", filter_start)
     filter_source = paper_source[filter_start:filter_end]
@@ -2031,7 +2037,7 @@ global.window = {
     cart: [],
     filters: {
       compulsory: '', chapter: '', knowledge: '', question_type: '',
-      difficulty: '', keyword: '', tab: 'all'
+      difficulty_max: '3.5', comprehension_difficulty_min: '2', is_error_prone: 'false', source: '新卷', keyword: '', tab: 'all'
     },
     bankQuestions: [],
     streamPagination: {
@@ -2068,7 +2074,7 @@ global.fetch = (url, options = {}) => {
   fetchCalls.push({ url, options, pending });
   return pending.promise;
 };
-''' + point_state + '\n' + fetch_source + r'''
+''' + point_state + '\n' + candidate_source + '\n' + fetch_source + r'''
 
 (async () => {
   const first = fetchBankQuestions(2);
@@ -2083,7 +2089,11 @@ global.fetch = (url, options = {}) => {
     const url = new URL(fetchCalls[index].url, 'http://mathbank.local');
     if (url.searchParams.get('page') !== expectedPage ||
         url.searchParams.get('page_size') !== '15' ||
-        url.searchParams.get('sort') !== 'desc') {
+        url.searchParams.get('sort') !== 'desc' ||
+        url.searchParams.get('difficulty_max') !== '3.5' ||
+        url.searchParams.get('comprehension_difficulty_min') !== '2' ||
+        url.searchParams.get('is_error_prone') !== 'false' ||
+        url.searchParams.get('source') !== '新卷') {
       throw new Error(`bad paginated bank URL: ${url}`);
     }
     if (fetchCalls[index].options.signal !== controllers[index].signal) {
@@ -2411,7 +2421,8 @@ global.document = {
 function ensureCartQuestionsLoaded() { return Promise.resolve(); }
 function fetchBankQuestions() { return Promise.resolve(true); }
 function getQuestionTypeCn() { return '单选题'; }
-function getDifficultyBadge() { return ''; }
+window.getDifficultyBadge = () => '';
+function questionIsErrorProne(question) { return question.is_error_prone === true; }
 function seedPaperAnswerCache() {}
 function hasCachedPaperAnswer() { return false; }
 function escapeHtml(value) { return escapeHtmlRaw(value); }
