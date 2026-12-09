@@ -7734,6 +7734,44 @@ def upload_pdf_task(
         )
 
 
+@app.post("/api/upload/image-paper-task")
+def upload_image_paper_task(
+    files: List[UploadFile] = File(...),
+    generate_answers: bool = Form(False),
+    client_request_id: str = Form(""),
+    paper_title: str = Form(""),
+    pdf_verify_suspicions: bool = Form(True),
+    pdf_parse_model: str = Form(""),
+):
+    from mathbank.image_paper import build_image_paper
+
+    client_request_id = _document_request_id(client_request_id)
+    if not _valid_pdf_split_model(pdf_parse_model):
+        raise HTTPException(400, "拆题模型无效。")
+    if pdf_parse_model and not resolve_text_provider(pdf_parse_model).api_key:
+        raise HTTPException(400, "所选拆题 API 尚未配置凭证，请检查 API 设置。")
+    try:
+        content, filename = build_image_paper(files)
+    except UploadTooLargeError as exc:
+        raise HTTPException(413, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    visual_options = {"pdf_mineru_figures": "existing"}
+    if pdf_parse_model:
+        visual_options["pdf_parse_model"] = pdf_parse_model
+    options = dict(
+        generate_answers=generate_answers, page_range=None, pdf_strategy="layout_aware",
+        pdf_verify_suspicions=pdf_verify_suspicions, paper_title=paper_title.strip(),
+        **visual_options,
+    )
+    return _queue_document_upload(
+        content, filename, "pdf", client_request_id, options,
+        partial(run_pdf_parsing_task, **visual_options),
+        (generate_answers, None, "layout_aware", pdf_verify_suspicions),
+    )
+
+
 @serialize_asset_lifecycle
 def _delete_task_temp_assets(paths: list) -> int:
     """Retain task files recoverably so old drafts and result URLs still work."""

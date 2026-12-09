@@ -2193,11 +2193,13 @@
                     <!-- Step 2: Paper file drag & drop / text source area -->
                     <div class="import-config-card space-y-1.5 flex-1 flex flex-col min-h-[220px]">
                         <label class="block text-xs font-bold text-slate-500 shrink-0">上传试卷文件</label>
-                        <div id="texDropzone" class="border-2 border-dashed border-slate-200 hover:border-brand-500/80 rounded-xl p-3.5 text-center cursor-pointer transition-all duration-200 bg-white hover:bg-brand-50/20 flex flex-col justify-center items-center shrink-0 mb-2">
+                        <div id="texDropzone" role="button" tabindex="0" aria-describedby="imagePaperPasteHint" class="border-2 border-dashed border-slate-200 hover:border-brand-500/80 rounded-xl p-3.5 text-center cursor-pointer transition-all duration-200 bg-white hover:bg-brand-50/20 flex flex-col justify-center items-center shrink-0 mb-2">
                             <i class="fa-solid fa-file-lines text-slate-400 text-xl mb-1.5" id="texFileIcon"></i>
-                            <span class="text-xs text-slate-600 font-medium" id="texFileName">点击或拖放 .tex / .md / .pdf / .docx 试卷文件</span>
+                            <span class="text-xs text-slate-600 font-medium" id="texFileName">点击或拖放 PDF、Word、TeX、Markdown、JPG、JPEG 或 PNG</span>
+                            <span id="imagePaperPasteHint" class="mt-1 text-[10px] text-slate-500">聚焦此处后，可用 Ctrl+V 或 ⌘V 粘贴图片</span>
                         </div>
-                        <input id="texFileInput" type="file" accept=".tex,.md,.MD,.pdf,.docx,text/markdown,application/x-tex,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+                        <input id="texFileInput" type="file" accept=".tex,.md,.MD,.pdf,.docx,.jpg,.jpeg,.png,image/jpeg,image/png,text/markdown,application/x-tex,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple class="hidden">
+                        <ol id="imagePaperPages" class="space-y-1.5" aria-label="待解析的图片试卷页" hidden></ol>
                         <details id="importSourceDetails" class="import-source-details"><summary id="importSourceLabel">粘贴或编辑 LaTeX 源码</summary>
                         <div class="flex items-center gap-2 my-2">
                             <label for="importSourceFormat" class="text-[11px] text-slate-500">文本格式</label>
@@ -2228,7 +2230,7 @@
                         <input type="checkbox" id="importGenerateAnswers" class="w-4 h-4 text-brand-600 border-slate-300 rounded focus:ring-brand-500 cursor-pointer mt-0.5">
                         <div class="flex-1">
                             <label for="importGenerateAnswers" class="block text-xs font-bold text-slate-700 cursor-pointer">自动生成 AI 解答与详细解析</label>
-                            <span class="text-[10px] text-slate-400 block leading-normal mt-0.5">若开启，当试卷源码只有题干没有参考答案时，AI 会在后台自动解答并推理；若关闭，则答案内容保持留空。</span>
+                            <span class="text-[10px] text-slate-400 block leading-normal mt-0.5">开启后，AI 会补充缺失的答案和解析。试卷原有的答案会保留。</span>
                         </div>
                     </div>
 

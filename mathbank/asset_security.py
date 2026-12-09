@@ -357,6 +357,8 @@ def normalize_raster_image(
     *,
     max_pixels: int = MAX_IMAGE_PIXELS,
     max_output_bytes: int = MAX_NORMALIZED_IMAGE_BYTES,
+    expected_format: str | None = None,
+    white_background: bool = False,
 ) -> NormalizedImage:
     """Fully decode and re-encode an uploaded raster into passive image bytes."""
 
@@ -365,6 +367,8 @@ def normalize_raster_image(
         max_pixels=max_pixels,
         max_output_bytes=max_output_bytes,
         optimize_output=True,
+        expected_format=expected_format,
+        white_background=white_background,
     )
 
 
@@ -410,6 +414,8 @@ def _normalize_raster_image(
     max_pixels: int,
     max_output_bytes: int,
     optimize_output: bool,
+    expected_format: str | None = None,
+    white_background: bool = False,
 ) -> NormalizedImage:
     if not raw:
         raise InvalidImageError("图片内容为空。")
@@ -420,6 +426,8 @@ def _normalize_raster_image(
                 raise InvalidImageError("图片像素尺寸超过安全上限。")
             if (source.format or "").upper() not in {"PNG", "JPEG", "GIF", "WEBP"}:
                 raise InvalidImageError("仅支持 PNG、JPEG、GIF 或 WebP 图片。")
+            if expected_format and source.format != expected_format:
+                raise InvalidImageError("图片实际格式与扩展名不符。")
 
             # Decode the complete first frame.  Re-encoding removes metadata,
             # trailing polyglot payloads and active content disguised by suffix.
@@ -430,6 +438,10 @@ def _normalize_raster_image(
                 transposed.mode == "P" and "transparency" in transposed.info
             )
             safe_image = transposed.convert("RGBA" if has_alpha else "RGB")
+            if white_background and (has_alpha or "transparency" in transposed.info):
+                foreground = transposed.convert("RGBA")
+                safe_image = Image.new("RGB", foreground.size, "white")
+                safe_image.paste(foreground, mask=foreground.getchannel("A"))
 
             output = io.BytesIO()
             if (source.format or "").upper() == "JPEG" and not has_alpha:
@@ -452,8 +464,8 @@ def _normalize_raster_image(
         data=normalized,
         extension=extension,
         media_type=media_type,
-        width=width,
-        height=height,
+        width=safe_image.width if white_background else width,
+        height=safe_image.height if white_background else height,
     )
 
 

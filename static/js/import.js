@@ -3430,6 +3430,90 @@
 
 
         window.currentImportSourceFormat = 'tex';
+        const importFilePrompt = '点击或拖放 PDF、Word、TeX、Markdown、JPG、JPEG 或 PNG';
+        const imagePaperExtension = /\.(?:jpe?g|png)$/i;
+        const imagePaperPages = [];
+        let automaticImportTitle = '';
+
+        function setAutomaticImportTitle(title) {
+            const input = document.getElementById('importPaperTitle');
+            input.value = title;
+            automaticImportTitle = title;
+        }
+
+        function clearAutomaticImportTitle() {
+            const input = document.getElementById('importPaperTitle');
+            if (input?.value === automaticImportTitle) input.value = '';
+            automaticImportTitle = '';
+        }
+
+        function renderImagePaperPages() {
+            const list = document.getElementById('imagePaperPages');
+            if (!list) return;
+            list.replaceChildren();
+            list.hidden = !imagePaperPages.length;
+            const dropLabel = document.getElementById('texFileName');
+            if (!imagePaperPages.length) {
+                dropLabel.textContent = importFilePrompt;
+                dropLabel.className = 'text-xs text-slate-600 font-medium';
+                document.getElementById('texFileIcon').className = 'fa-solid fa-file-lines text-slate-400 text-xl mb-1.5';
+                updateImportSourceView('empty');
+                return;
+            }
+            dropLabel.textContent = `已选择 ${imagePaperPages.length} 页图片试卷`;
+            imagePaperPages.forEach(({file, url}, index) => {
+                const item = document.createElement('li');
+                item.className = 'flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 text-xs';
+                const preview = document.createElement('img');
+                preview.className = 'h-12 w-10 shrink-0 rounded bg-slate-50 object-contain';
+                preview.src = url;
+                preview.alt = '';
+                const label = document.createElement('span');
+                label.className = 'min-w-0 flex-1 truncate';
+                label.textContent = `第 ${index + 1} 页 · ${file.name}`;
+                label.title = file.name;
+                item.append(preview, label);
+                for (const [action, caption, disabled] of [
+                    ['up', '上移', index === 0],
+                    ['down', '下移', index === imagePaperPages.length - 1],
+                    ['remove', '移除', false]
+                ]) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'glass-btn shrink-0 px-1.5 py-1 text-[10px] disabled:opacity-40';
+                    button.textContent = caption;
+                    button.setAttribute('aria-label', `${caption}第 ${index + 1} 页`);
+                    button.dataset.pageAction = action;
+                    button.disabled = disabled;
+                    button.addEventListener('click', () => {
+                        if (document.getElementById('runParseBtn')?.disabled) return;
+                        const nextIndex = index + (action === 'up' ? -1 : 1);
+                        if (action === 'remove') {
+                            URL.revokeObjectURL(imagePaperPages.splice(index, 1)[0].url);
+                            if (!imagePaperPages.length) clearAutomaticImportTitle();
+                        } else {
+                            [imagePaperPages[index], imagePaperPages[nextIndex]] =
+                                [imagePaperPages[nextIndex], imagePaperPages[index]];
+                        }
+                        renderImagePaperPages();
+                        const nextItem = list.children[action === 'remove'
+                            ? Math.min(index, imagePaperPages.length - 1) : nextIndex];
+                        const nextButton = nextItem?.querySelector(`[data-page-action="${action}"]:not(:disabled)`)
+                            || nextItem?.querySelector('[data-page-action="remove"]');
+                        (nextButton || document.getElementById('texDropzone'))?.focus();
+                    });
+                    item.append(button);
+                }
+                list.append(item);
+            });
+        }
+
+        function clearImagePaperPages() {
+            if (!imagePaperPages.length) return;
+            for (const {url} of imagePaperPages.splice(0)) URL.revokeObjectURL(url);
+            clearAutomaticImportTitle();
+            renderImagePaperPages();
+        }
 
         function setImportTextSourceFormat(format) {
             const markdown = format === 'markdown';
@@ -3472,13 +3556,18 @@
             const summary = document.getElementById('importFileSummary');
             const images = document.getElementById('texImagesSection');
             if (!details || !summary || !images) return;
-            const binary = kind === 'pdf' || kind === 'docx';
+            const binary = kind === 'pdf' || kind === 'docx' || kind === 'images';
             details.hidden = binary;
             const textSource = kind === 'tex' || kind === 'markdown';
             details.open = textSource;
             images.hidden = !textSource;
             summary.classList.toggle('hidden', !binary);
-            summary.textContent = binary ? (kind === 'pdf' ? 'PDF 已选择。请设置页码范围与识别策略，然后开始解析。' : 'Word 已选择。将提取正文、公式和插图，结果可逐题校对。') : '';
+            const instructions = {
+                pdf: 'PDF 已选择。请设置页码范围与识别策略，然后开始解析。',
+                docx: 'Word 已选择。将提取正文、公式和插图，结果可逐题校对。',
+                images: '每张图片对应一页。确认页序后点击「开始解析」。'
+            };
+            summary.textContent = instructions[kind] || '';
         }
 
 
@@ -3520,7 +3609,9 @@
             const details = document.getElementById('importSourceDetails');
             if (details) details.addEventListener('toggle', () => {
                 const images = document.getElementById('texImagesSection');
-                if (images && !window.currentPdfFile && !window.currentDocxFile) images.hidden = !details.open;
+                if (images && !window.currentPdfFile && !window.currentDocxFile && !imagePaperPages.length) {
+                    images.hidden = !details.open;
+                }
             });
         });
 
@@ -4287,7 +4378,33 @@
                 return;
             }
             texDrop.addEventListener('click', () => texInput.click());
-            texInput.addEventListener('change', (e) => handleTexFileSelect(e.target.files[0]));
+            texDrop.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    texInput.click();
+                }
+            });
+            texInput.addEventListener('change', (event) => {
+                const files = Array.from(event.target.files);
+                texInput.value = '';
+                selectImportPaperFiles(files);
+            });
+            texDrop.addEventListener('paste', (event) => {
+                const clipboard = event.clipboardData;
+                const suffixes = {'image/png': '.png', 'image/jpeg': '.jpg'};
+                const clipboardItems = Array.from(clipboard?.items || []);
+                const itemFiles = clipboardItems.filter(item => item.kind === 'file')
+                    .map(item => item.getAsFile()).filter(Boolean);
+                const files = itemFiles.length ? itemFiles : Array.from(clipboard?.files || []);
+                const pictures = files.filter(file => suffixes[file.type] || imagePaperExtension.test(file.name))
+                    .map(file => {
+                        if (imagePaperExtension.test(file.name)) return file;
+                        return new File([file], `粘贴图片${suffixes[file.type]}`, {type: file.type});
+                    });
+                if (!pictures.length) return;
+                event.preventDefault();
+                selectImportPaperFiles(pictures);
+            });
 
             ['dragenter', 'dragover'].forEach(eventName => {
                 texDrop.addEventListener(eventName, (e) => {
@@ -4304,14 +4421,64 @@
             });
 
             texDrop.addEventListener('drop', (e) => {
-                const file = e.dataTransfer.files[0];
-                const lowerFileName = file ? file.name.toLowerCase() : '';
-                if (file && (lowerFileName.endsWith('.tex') || lowerFileName.endsWith('.md') || lowerFileName.endsWith('.pdf') || lowerFileName.endsWith('.docx'))) {
-                    handleTexFileSelect(file);
-                } else {
-                    showToast('请拖入有效的 .tex、.md、.pdf 或 .docx (Word) 格式试卷文件！', 'warning');
-                }
+                texDrop.focus();
+                selectImportPaperFiles(Array.from(e.dataTransfer?.files || []));
             });
+
+            function selectImportPaperFiles(files) {
+                if (!files.length) return;
+                if (document.getElementById('runParseBtn')?.disabled && !window.currentTexReadToken) {
+                    showToast('请先等待当前解析完成或取消任务。', 'warning');
+                    return;
+                }
+                const pictures = files.filter(file => imagePaperExtension.test(file.name));
+                if (!pictures.length && files.length === 1) {
+                    handleTexFileSelect(files[0]);
+                    return;
+                }
+                if (pictures.length !== files.length) {
+                    showToast('请单独提交一个文档，或一起提交多张 JPG、JPEG、PNG 图片。', 'warning');
+                    return;
+                }
+
+                const maxPages = Math.min(20, window.__processingLimits?.pdf_pages || 80);
+                const maxImageBytes = window.__processingLimits?.image_upload_bytes || 10 * 1024 * 1024;
+                const tooLarge = pictures.find(file => file.size > maxImageBytes);
+                if (tooLarge) {
+                    showToast(`图片 ${tooLarge.name} 超过 ${maxImageBytes / (1024 * 1024)} MB。`, 'warning');
+                    return;
+                }
+                if (imagePaperPages.length + pictures.length > maxPages) {
+                    showToast(`一次最多提交 ${maxPages} 张试卷图片。`, 'warning');
+                    return;
+                }
+                const totalBytes = imagePaperPages.reduce((sum, page) => sum + page.file.size, 0)
+                    + pictures.reduce((sum, file) => sum + file.size, 0);
+                if (totalBytes > 50 * 1024 * 1024) {
+                    showToast('试卷图片总大小不能超过 50 MB。', 'warning');
+                    return;
+                }
+
+                if (!imagePaperPages.length) clearAutomaticImportTitle();
+                invalidateImportTextRead();
+                window.currentPdfFile = null;
+                window.currentDocxFile = null;
+                window.currentTexDiagnostics = null;
+                latexTextarea.value = '';
+                latexTextarea.disabled = false;
+                batchSelectedImages = [];
+                renderImagesList();
+                document.getElementById('pdfPageRangeContainer')?.classList.add('hidden');
+                const pdfRange = document.getElementById('pdfPageRange');
+                if (pdfRange) pdfRange.value = '';
+                updateImportSourceView('images');
+                texFileIcon.className = 'fa-solid fa-images text-brand-600 text-xl mb-1.5';
+                texFileName.className = 'text-xs text-brand-600 font-bold';
+                const titleInput = document.getElementById('importPaperTitle');
+                if (!titleInput.value.trim()) setAutomaticImportTitle(pictures[0].name.replace(imagePaperExtension, ''));
+                for (const file of pictures) imagePaperPages.push({file, url: URL.createObjectURL(file)});
+                renderImagePaperPages();
+            }
 
             function readFileAsArrayBuffer(file) {
                 if (file && typeof file.arrayBuffer === 'function') {
@@ -4372,9 +4539,9 @@
                 const titleInput = document.getElementById('importPaperTitle');
                 const autoTitle = serverTitle || extractTitleFromImportSource(source || '', window.currentImportSourceFormat);
                 if (autoTitle) {
-                    titleInput.value = autoTitle;
+                    setAutomaticImportTitle(autoTitle);
                 } else if (!titleInput.value.trim()) {
-                    titleInput.value = file.name.replace(/\.[^/.]+$/, '');
+                    setAutomaticImportTitle(file.name.replace(/\.[^/.]+$/, ''));
                 }
                 return autoTitle;
             }
@@ -4383,12 +4550,13 @@
                 if (!file) return;
                 const lowerFileName = file.name.toLowerCase();
                 if (!lowerFileName.endsWith('.tex') && !lowerFileName.endsWith('.md') && !lowerFileName.endsWith('.pdf') && !lowerFileName.endsWith('.docx')) {
-                    showToast('仅支持 .tex、.md、.pdf 或 .docx 试卷文件。', 'warning');
+                    showToast('仅支持 PDF、Word、TeX、Markdown、JPG、JPEG 或 PNG 试卷文件。', 'warning');
                     texInput.value = '';
                     return;
                 }
                 const sourceFormat = lowerFileName.endsWith('.md') ? 'markdown' : 'tex';
                 const sourceLabel = sourceFormat === 'markdown' ? 'Markdown' : 'TeX';
+                clearImagePaperPages();
                 invalidateImportTextRead();
                 setImportTextSourceFormat(sourceFormat);
                 window.currentTexDiagnostics = null;
@@ -4406,7 +4574,7 @@
                     
                     const titleInput = document.getElementById('importPaperTitle');
                     if (!titleInput.value) {
-                        titleInput.value = file.name.replace(/\.[^/.]+$/, "");
+                        setAutomaticImportTitle(file.name.replace(/\.[^/.]+$/, ""));
                     }
                     
                     const pdfRangeContainer = document.getElementById('pdfPageRangeContainer');
@@ -4423,7 +4591,7 @@
                     
                     const titleInput = document.getElementById('importPaperTitle');
                     if (!titleInput.value) {
-                        titleInput.value = file.name.replace(/\.[^/.]+$/, "");
+                        setAutomaticImportTitle(file.name.replace(/\.[^/.]+$/, ""));
                     }
                     
                     const pdfRangeContainer = document.getElementById('pdfPageRangeContainer');
@@ -4593,7 +4761,7 @@
                 if (autoTitle) {
                     const titleInput = document.getElementById('importPaperTitle');
                     if (titleInput.value.trim() === '') {
-                        titleInput.value = autoTitle;
+                        setAutomaticImportTitle(autoTitle);
                         showToast(`已从输入中自动读取试卷标题: ${autoTitle}`);
                     }
                 }
@@ -4646,9 +4814,10 @@
             const latex = document.getElementById('importLatexContent').value.trim();
             const sourceFormat = window.currentImportSourceFormat === 'markdown' ? 'markdown' : 'tex';
             const sourceLabel = sourceFormat === 'markdown' ? 'Markdown' : 'TeX';
+            const isImagePaper = imagePaperPages.length > 0;
 
-            if (!latex && !window.currentPdfFile && !window.currentDocxFile) {
-                showToast('请粘贴或上传 LaTeX、Markdown 试卷内容，或拖入 PDF、Word 文件！', 'warning');
+            if (!latex && !window.currentPdfFile && !window.currentDocxFile && !isImagePaper) {
+                showToast('请选择试卷文件，或粘贴图片、LaTeX 或 Markdown 内容。', 'warning');
                 return;
             }
 
@@ -4775,40 +4944,41 @@
                 return;
             }
 
-            // Handle PDF branch
-            if (window.currentPdfFile) {
-                document.getElementById('importLoadingText').textContent = '正在上传 PDF 试卷并创建处理任务...';
-                appendImportLog('开始上传 PDF 试卷文件...', 'current');
+            // Both inputs use the same PDF task result and crop workflow.
+            if (window.currentPdfFile || isImagePaper) {
+                const paperInputLabel = isImagePaper ? '图片试卷' : 'PDF 试卷';
+                document.getElementById('importLoadingText').textContent = `正在上传${paperInputLabel}并创建处理任务...`;
+                appendImportLog(`开始上传${paperInputLabel}...`, 'current');
                 document.getElementById('importProgressBarContainer').classList.remove('hidden');
                 document.getElementById('importProgressBar').style.width = '0%';
 
                 const pdfFormData = new FormData();
                 const creation = createDocumentImportRequest(importTaskGeneration, 'pdf');
-                pdfFormData.append('file', window.currentPdfFile);
                 pdfFormData.append('client_request_id', creation.requestId);
                 pdfFormData.append('paper_title', title);
                 pdfFormData.append('generate_answers', generateAnswers ? "true" : "false");
-                
-                const pdfPageRangeInput = document.getElementById('pdfPageRange');
-                const pageRange = pdfPageRangeInput ? pdfPageRangeInput.value.trim() : '';
-                if (pageRange) {
-                    pdfFormData.append('page_range', pageRange);
-                }
-
-                const strategy = selectedPdfStrategy();
-                pdfFormData.append('pdf_strategy', strategy);
-                pdfFormData.append('pdf_verify_suspicions', selectedPdfSourceVerification() ? 'true' : 'false');
-                if (strategy === 'layout_aware') {
-                    const engine = document.getElementById('pdfOcrEngine')?.value;
-                    pdfFormData.append('pdf_ocr_engine', engine || 'existing');
-                    if (engine !== 'mineru') {
-                        pdfFormData.append('pdf_mineru_figures', document.getElementById('pdfMineruFigures')?.value || 'system');
+                if (isImagePaper) {
+                    for (const {file} of imagePaperPages) pdfFormData.append('files', file);
+                } else {
+                    pdfFormData.append('file', window.currentPdfFile);
+                    const pageRange = document.getElementById('pdfPageRange')?.value.trim();
+                    if (pageRange) pdfFormData.append('page_range', pageRange);
+                    const strategy = selectedPdfStrategy();
+                    pdfFormData.append('pdf_strategy', strategy);
+                    pdfFormData.append('pdf_verify_suspicions', selectedPdfSourceVerification() ? 'true' : 'false');
+                    if (strategy === 'layout_aware') {
+                        const engine = document.getElementById('pdfOcrEngine')?.value;
+                        pdfFormData.append('pdf_ocr_engine', engine || 'existing');
+                        if (engine !== 'mineru') {
+                            pdfFormData.append('pdf_mineru_figures', document.getElementById('pdfMineruFigures')?.value || 'system');
+                        }
+                        pdfFormData.append('whole_page_ocr_dpi', document.getElementById('pdfWholePageOcrDpi')?.value || '150');
                     }
-                    pdfFormData.append('whole_page_ocr_dpi', document.getElementById('pdfWholePageOcrDpi')?.value || '150');
+                    if (pdfParseProvider) pdfFormData.append('pdf_parse_model', `${pdfParseProvider}/${pdfParseModel}`);
                 }
-                if (pdfParseProvider) pdfFormData.append('pdf_parse_model', `${pdfParseProvider}/${pdfParseModel}`);
 
-                fetch('/api/upload/pdf-task', {
+                const endpoint = isImagePaper ? '/api/upload/image-paper-task' : '/api/upload/pdf-task';
+                fetch(endpoint, {
                     method: 'POST',
                     headers: {
                         'X-Local-Token': localStorage.getItem('local_token') || ''
@@ -4843,7 +5013,7 @@
                         appendImportLog(`任务已成功创建！任务 ID: ${taskId}，开始轮询后台分析进度...`, 'success');
                         pollPdfTaskStatus(taskId, importTaskGeneration);
                     } else {
-                        throw new Error(taskData.message || '创建 PDF 解析任务失败');
+                        throw new Error(taskData.message || `创建${paperInputLabel}解析任务失败`);
                     }
                 })
                 .catch(err => {
@@ -4851,14 +5021,14 @@
                     activeDocumentCreation = null;
                     window.MathBankDocumentImportSession?.update({ phase: 'creation_uncertain', error: String(err.message || err) });
                     console.error(err);
-                    appendImportLog(`PDF 任务创建失败: ${err.message}`, 'error');
+                    appendImportLog(`${paperInputLabel}任务创建失败: ${err.message}`, 'error');
                     
                     const loadingIcon = document.querySelector('#importLoadingState .fa-spinner');
                     if (loadingIcon) {
                         loadingIcon.classList.remove('fa-spinner', 'animate-spin');
                         loadingIcon.classList.add('fa-circle-exclamation', 'text-red-500');
                     }
-                    document.getElementById('importLoadingText').textContent = 'PDF 上传解析出错！';
+                    document.getElementById('importLoadingText').textContent = `${paperInputLabel}上传解析出错！`;
 
                     const loadingState = document.getElementById('importLoadingState');
                     let resetBtn = document.getElementById('resetImportBtn');
@@ -5126,7 +5296,7 @@
                 const taskId = window.currentPdfTaskId;
                 const requestId = activeDocumentCreation?.requestId || window.currentDocumentClientRequestId;
                 const documentType = activeDocumentCreation?.documentType
-                    || (window.currentPdfFile ? 'pdf' : window.currentDocxFile ? 'docx' : undefined);
+                    || (window.currentPdfFile || imagePaperPages.length ? 'pdf' : window.currentDocxFile ? 'docx' : undefined);
                 const generation = beginDocumentImportTask({ skipCancellation: true });
                 appendImportLog('[USER] 已请求中止，正在等待本地服务确认。', 'info');
                 window.MathBankDocumentImportSession?.update({ taskId, clientRequestId: requestId, phase: 'cancellation_pending' });
@@ -5504,6 +5674,8 @@
                 return false;
             }
             window.MathBankDocumentImportSession?.clear();
+            clearImagePaperPages();
+            automaticImportTitle = '';
             invalidateImportTextRead();
             setImportTextSourceFormat('tex');
             updateImportSourceView('empty');
@@ -5527,7 +5699,7 @@
             const texFileName = document.getElementById('texFileName');
             const texFileIcon = document.getElementById('texFileIcon');
             if (texFileName) {
-                texFileName.textContent = "点击或拖放 .tex / .md / .pdf / .docx 试卷文件";
+                texFileName.textContent = importFilePrompt;
                 texFileName.className = "text-xs text-slate-600 font-medium";
             }
             if (texFileIcon) {

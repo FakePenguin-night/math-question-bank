@@ -12,9 +12,11 @@ SCENARIO = r'''
 from mathbank.ai_timeouts import DOCUMENT_AI_TIMEOUT_SECONDS
 from copy import deepcopy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import re
 import time
 import uuid
 
@@ -22,6 +24,7 @@ import pytest
 import requests
 requests.sessions.Session.request = lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("No live network"))
 import pymupdf as fitz
+from PIL import Image, ImageDraw
 from fastapi.testclient import TestClient
 from mathbank.document_projects import DocumentProjectStore
 from mathbank.document_task_store import DocumentTaskStore, DurableDocumentTasks
@@ -36,6 +39,7 @@ assert not (ROOT / ".env").exists()
 assert main.PDF_CLOUD_ONLY is True
 STRATEGY = os.environ["MATHBANK_ISOLATED_PDF_STRATEGY"]
 RETRY = os.environ.get("MATHBANK_ISOLATED_PDF_RETRY", "")
+IMAGE_PAPER = os.environ.get("MATHBANK_ISOLATED_IMAGE_PAPER") == "1"
 CURRICULUM = {"必修二": {"9. 统计": ["9.2 用样本估计总体"]}}
 main.METADATA_CACHE = {"curriculum_version": "A", "curriculum": CURRICULUM}
 main.schedule_database_export = lambda *_a, **_k: None
@@ -74,8 +78,15 @@ hybrid_parallel.request_pdf_parallel_split = forbidden
 parse_cache.run_project_legacy_parse = forbidden
 
 source = "一、解答题\n1. 识图原文甲：请计算一加一。\n2. 识图原文乙：请计算二加二。"
+image_page_sources = [
+    r"1. 已知 $x=1$，计算 $x+1$。" + "\n[插图待补: 图1]\n2. 已知 $x=2$，计算 $x+x$。",
+    r"3. 计算 $3^2$。",
+    "参考答案\n1. $2$。\n2. $4$。",
+]
 main.inspect_and_extract_pdf = lambda *_a, **_k: {
-    "pdf_type": "scanned", "pages": [{"page_index": 0, "needs_ocr": True, "markdown": ""}]}
+    "pdf_type": "scanned", "pages": [
+        {"page_index": index, "needs_ocr": True, "markdown": ""}
+        for index in range(len(image_page_sources) if IMAGE_PAPER else 1)]}
 ocr_calls = []
 def ocr(path, **kwargs):
     ocr_calls.append({"strategy": "force_ocr", "path": str(path)})
@@ -85,8 +96,12 @@ import mathbank.pdf_page_vision as page_vision
 def joint_ocr(path, info, **kwargs):
     assert kwargs.get("structured_fragments", False) is False
     assert "on_response" not in kwargs, "No persistent OCR archive without a project"
-    ocr_calls.append({"strategy": "layout_aware", "path": str(path)})
-    return page_vision._validated_page({"markdown": source, "figures": [], "ignored_candidates": [],
+    index = info["page_index"]
+    ocr_calls.append({"strategy": "layout_aware", "path": str(path), "page_index": index})
+    figures = [{"slot": "图1", "bbox": [200, 200, 550, 550], "candidate_ids": [],
+                "review_required": False, "review_reason": ""}] if IMAGE_PAPER and index == 0 else []
+    return page_vision._validated_page({"markdown": image_page_sources[index] if IMAGE_PAPER else source,
+        "figures": figures, "ignored_candidates": [],
         "page_complete": True, "warnings": []}, info)
 page_vision.request_pdf_page = joint_ocr
 # The fixture has no regional candidate; force the full-page v1 protocol.
@@ -101,6 +116,13 @@ cloud_questions = [
      "question_type": "detailed_answer", "difficulty": "normal", "category_compulsory": "必修二",
      "category_chapter": "9. 统计", "category_knowledge": "9.2 用样本估计总体"},
 ]
+if IMAGE_PAPER:
+    cloud_questions[0].update(content=r"已知 $x=1$，计算 $x+1$。" + "\n[插图待补: 图1]",
+                              answer_markdown="[EXTRACTED_ORIGINAL]$2$。")
+    cloud_questions[1].update(content=r"已知 $x=2$，计算 $x+x$。",
+                              answer_markdown="[EXTRACTED_ORIGINAL]$4$。")
+    cloud_questions.append({**cloud_questions[1], "source_number": 3,
+                            "content": r"计算 $3^2$。", "answer_markdown": ""})
 class Reply:
     status_code = 200
     headers = {}
@@ -113,7 +135,15 @@ api_calls = []
 def post(config, payload, **kwargs):
     assert config is provider
     expected_source = source if STRATEGY == "layout_aware" else "<!-- MATHBANK_PDF_PAGE:1 -->\n" + source
-    assert payload["messages"][1]["content"].strip() == expected_source
+    transcribed = payload["messages"][1]["content"].strip()
+    if IMAGE_PAPER:
+        offsets = [transcribed.index(phrase) for phrase in ("1. 已知", "2. 已知", "3. 计算", "参考答案")]
+        assert offsets == sorted(offsets)
+        placed = re.search(r"!\[[^\]]*\]\(/static/test_uploads/tmp/[^)]+\)", transcribed)
+        assert placed and offsets[0] < placed.start() < offsets[1], transcribed
+        cloud_questions[0]["content"] = r"已知 $x=1$，计算 $x+1$。" + "\n" + placed.group()
+    else:
+        assert transcribed == expected_source
     assert "content" in payload["messages"][0]["content"]
     assert "answer_markdown" in payload["messages"][0]["content"]
     assert payload["response_format"] == {"type": "json_object"}
@@ -172,12 +202,60 @@ def settled(client, task_id, expected="completed"):
 with TestClient(main.app) as client:
     client.headers.update({"X-Local-Token": main.LOCAL_TOKEN})
     request_id = str(uuid.uuid4())
-    upload = client.post("/api/upload/pdf-task", files={"file": ("fixture.pdf", raw, "application/pdf")},
-        data={"client_request_id": request_id, "pdf_strategy": STRATEGY,
-              "pdf_verify_suspicions": "false", "paper_title": "cloud-only-fixture"})
+    upload_fields = {"client_request_id": request_id, "pdf_strategy": STRATEGY,
+                     "pdf_verify_suspicions": "false", "paper_title": "cloud-only-fixture"}
+    if IMAGE_PAPER:
+        upload_fields.update(paper_title="多页图片试卷", generate_answers="true")
+        endpoint = "/api/upload/image-paper-task"
+        image_files = []
+        for i, (filename, kind) in enumerate([("01.JPG", "JPEG"), ("02.jpeg", "JPEG"), ("03.png", "PNG")]):
+            with Image.new("RGB", (850, 1000), "white") as image, io.BytesIO() as data:
+                draw = ImageDraw.Draw(image)
+                draw.text((40, 35), f"Math worksheet page {i + 1}", fill="black")
+                if i == 0:
+                    draw.polygon([(200, 220), (400, 510), (245, 490)], outline="black", width=4)
+                image.save(data, format=kind)
+                image_files.append(("files", (filename, data.getvalue(), "image/" + kind.lower())))
+        bad = client.post(endpoint, files=[image_files[0], ("files", ("broken.png", b"invalid", "image/png"))],
+                          data=upload_fields)
+        assert bad.status_code == 400 and "第 2 张图片" in bad.json()["detail"], bad.text
+        assert not ocr_calls
+        upload = client.post(endpoint, files=image_files, data=upload_fields)
+    else:
+        upload = client.post("/api/upload/pdf-task", files={"file": ("fixture.pdf", raw, "application/pdf")},
+                             data=upload_fields)
     assert upload.status_code == 200, upload.text
     assert "project_id" not in upload.json() and not upload.json().get("reused_project")
     task_id = upload.json()["task_id"]
+    if IMAGE_PAPER:
+        duplicate = client.post(endpoint, files=image_files, data=upload_fields)
+        assert duplicate.status_code == 200 and duplicate.json()["task_id"] == task_id, duplicate.text
+        task = settled(client, task_id)
+        assert len(api_calls) == 1 and sorted(row["page_index"] for row in ocr_calls) == [0, 1, 2]
+        assert task["page_numbers"] == [1, 2, 3] and task["generate_answers"] is True
+        assert [row["answer_markdown"] for row in task["data"]] == ["$2$。", "$4$。", ""], task["data"]
+        assert r"$x=1$" in task["data"][0]["content"]
+        assert "/static/test_uploads/" in task["data"][0]["content"], task["diagnostics"].get("pdf_layout")
+        assert task["data"][0]["source"] == "多页图片试卷"
+        with SessionLocal() as db:
+            assert db.query(Question).count() == 0
+        edited = task["data"][0]
+        saved = client.post("/api/questions", data={
+            "content": edited["content"] + "\n已人工校对。",
+            "question_type": edited["question_type"], "difficulty": edited["difficulty"],
+            "answer_markdown": edited["answer_markdown"], "source": edited["source"],
+        })
+        assert saved.status_code == 200 and saved.json()["question"]["answer_markdown"] == "$2$。", saved.text
+        cancellation_id = str(uuid.uuid4())
+        cancel = client.post("/api/tasks/cancel-by-request", json={"client_request_id": cancellation_id})
+        assert cancel.status_code == 200
+        cancelled = client.post(endpoint, files=image_files, data={**upload_fields, "client_request_id": cancellation_id})
+        assert cancelled.status_code == 200
+        settled(client, cancelled.json()["task_id"], "cancelled")
+        assert len(ocr_calls) == 3 and len(api_calls) == 1
+        print("IMAGE_PAPER_OK=1")
+        main.DOCUMENT_TASKS.shutdown()
+        raise SystemExit(0)
     if RETRY:
         failed = settled(client, task_id, "error")
         assert len(ocr_calls) == 1
@@ -260,7 +338,7 @@ main.DOCUMENT_TASKS.shutdown()
 '''
 
 
-def run_cloud_upload(tmp_path, strategy, retry=""):
+def run_cloud_upload(tmp_path, strategy, retry="", *, image_paper=False):
     root = Path(__file__).resolve().parents[1]
     workspace = tmp_path / "source-only-cloud-workspace"
     workspace.mkdir()
@@ -273,9 +351,9 @@ def run_cloud_upload(tmp_path, strategy, retry=""):
     runner = workspace / "isolated_cloud_upload.py"
     runner.write_text(SCENARIO, encoding="utf-8")
     environment = dict(os.environ, PYTHONPATH=str(workspace), MATHBANK_ISOLATED_PDF_STRATEGY=strategy,
-                       MATHBANK_ISOLATED_PDF_RETRY=retry)
+                       MATHBANK_ISOLATED_PDF_RETRY=retry, MATHBANK_ISOLATED_IMAGE_PAPER="1" if image_paper else "0")
     result = subprocess.run([sys.executable, str(runner)], cwd=workspace, env=environment,
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, encoding="utf-8", timeout=60)
     assert result.returncode == 0, result.stdout[-7000:] + "\n" + result.stderr[-7000:]
     return result.stdout
 
@@ -286,6 +364,10 @@ def test_original_cloud_pdf_upload_uses_api_bodies_without_local_draft(tmp_path,
     assert '"api_full_body_calls": 1' in output
     assert '"persistent_task_files": 0' in output
     assert '"old_project_unchanged": true' in output
+
+
+def test_image_paper_runs_the_existing_pdf_workflow(tmp_path):
+    assert "IMAGE_PAPER_OK=1" in run_cloud_upload(tmp_path, "layout_aware", image_paper=True)
 
 
 @pytest.mark.parametrize("strategy,retry,receipt", [
