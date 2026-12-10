@@ -2,11 +2,13 @@ import base64
 import json
 
 from PIL import Image
+import pytest
 
 from test_preview_browser import browser, pytestmark  # noqa: F401
 
 
-def test_image_paper_pick_drop_paste_and_submit(browser, tmp_path):
+@pytest.mark.parametrize("screenshots", [False, True])
+def test_image_paper_pick_drop_paste_and_submit(browser, tmp_path, screenshots):
     jpg = tmp_path / "第一页.JPG"
     png = tmp_path / "截图.png"
     with Image.new("RGB", (80, 100), "white") as image:
@@ -15,6 +17,7 @@ def test_image_paper_pick_drop_paste_and_submit(browser, tmp_path):
     encoded = json.dumps([base64.b64encode(path.read_bytes()).decode() for path in (jpg, png)])
 
     browser.evaluate("window.selectWorkspace('import','导入中心'); true")
+    assert browser.evaluate("document.getElementById('importAnswerScreenshotsOption').hidden")
     browser.command("upload", "#texFileInput", str(jpg))
     browser.evaluate(r"""(async () => {
         const [jpg, png] = FIXTURES.map(value => Uint8Array.from(atob(value), c => c.charCodeAt(0)));
@@ -29,6 +32,7 @@ def test_image_paper_pick_drop_paste_and_submit(browser, tmp_path):
                     pages: options.body.getAll('files').map(file => file.name),
                     title: options.body.get('paper_title'),
                     solve: options.body.get('generate_answers'),
+                    screenshots: options.body.get('pdf_answer_screenshots'),
                 });
                 return new Promise(() => {});
             }
@@ -50,12 +54,19 @@ def test_image_paper_pick_drop_paste_and_submit(browser, tmp_path):
         if (window.__imagePaperUploads.length) throw Error('Images uploaded before submission');
         document.getElementById('importPaperTitle').value = '图片验收卷';
         document.getElementById('importGenerateAnswers').checked = true;
+        const screenshotOption = document.getElementById('importAnswerScreenshotsOption');
+        if (screenshotOption.hidden) throw Error('Screenshot option hidden for image papers');
+        if (SCREENSHOTS) document.getElementById('importAnswerScreenshots').click();
+        if (document.getElementById('importGenerateAnswers').disabled !== SCREENSHOTS) {
+            throw Error('Unexpected AI solution availability');
+        }
         document.getElementById('runParseBtn').click();
         return true;
-    })()""".replace("FIXTURES", encoded))
+    })()""".replace("FIXTURES", encoded).replace("SCREENSHOTS", json.dumps(screenshots)))
     assert browser.evaluate("window.__imagePaperUploads") == [{
         "url": "/api/upload/image-paper-task",
         "pages": ["第二页.jpeg", "第一页.JPG", "粘贴图片.png"],
         "title": "图片验收卷",
-        "solve": "true",
+        "solve": "false" if screenshots else "true",
+        "screenshots": "true" if screenshots else "false",
     }]

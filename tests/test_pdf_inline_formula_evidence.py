@@ -99,3 +99,36 @@ def test_real_formula_loss_still_falls_back_with_retained_formulas_elsewhere(mon
     monkeypatch.setattr(helper, "pdf_inspector", SimpleNamespace(extract_text_with_positions=lambda *a, **k: _items()))
     markdown = _markdown(["$x^2$", "$x^3$", "$x^4$"]) + "\n4. A. B. C. D."
     assert helper._has_math_formula_loss(markdown, pdf_path="synthetic.pdf")
+
+
+def test_math_image_and_native_text_can_overlap_at_the_join():
+    items = _items()
+    for index in range(0, len(items), 3):
+        left, image, right = items[index:index + 3]
+        image.x = left.x + left.width - .15
+        right.x = image.x + image.width - .1
+    assert helper._has_multiple_inline_formula_images(items, _markdown([""] * 3))
+    assert not helper._has_multiple_inline_formula_images(items, _markdown(["$x^2$"] * 3))
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("missing", True),
+    ("retained", False),
+    ("isolated", False),
+    ("illustrations", False),
+    ("nonmath", False),
+])
+def test_dense_image_formulas_in_prose_require_geometry_and_page_math(case, expected):
+    items = _items(count=3 if case == "isolated" else 6)
+    lines = ["平行投影与阴影面积" if case != "nonmath" else "物品介绍"]
+    for index in range(0, len(items), 3):
+        left, image, right = items[index:index + 3]
+        left.text = f"第{index + 1}处对应点"
+        right.text = "，记作如下。"
+        if case == "illustrations":
+            left.text += "图标"
+        image.x = left.x + left.width - .2
+        right.x = image.x + image.width + .2
+        content = "$x^2$" if case == "retained" else ""
+        lines.append(left.text + content + right.text)
+    assert helper._has_multiple_inline_formula_images(items, "\n".join(lines)) is expected

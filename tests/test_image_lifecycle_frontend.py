@@ -293,7 +293,8 @@ def test_parsed_prompt_preview_never_supplements_review_only_image():
       window.MathBankSafe.sanitizeRichHtml=value=>value;
       const contentPreview=element(),answerPreview=element();
       contentPreview.parentElement={classList:{toggle(){}}};
-      const card={id:'parsed-card-0',querySelector:selector=>selector==='.card-content-preview'?contentPreview:answerPreview};
+      const card={id:'parsed-card-0',querySelector:selector=>
+        selector==='.card-content-preview'?contentPreview:selector==='.card-answer-preview'?answerPreview:null};
       parsedQuestionsData=[{content:'题干',answer_markdown:'正确解析',review:mark(old),image_paths:[old,reference]}];
       renderParsedCardPreview(card,'题干','正确解析');
       assert.equal(contentPreview.innerHTML.includes(old),false);

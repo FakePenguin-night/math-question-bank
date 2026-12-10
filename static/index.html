@@ -530,6 +530,13 @@
                         <option value="asc">正序排列</option>
                     </select>
                 </label>
+                <button type="button" id="bankBatchDeleteToggle" class="glass-btn rounded-lg px-2.5 py-1.5 text-xs shrink-0" aria-pressed="false" onclick="toggleBankBatchDelete()">批量删除</button>
+            </div>
+            <div id="bankBatchDeleteControls" class="bank-batch-delete-controls" aria-label="批量删除选择" hidden>
+                <span id="bankBatchDeleteCount" role="status">已选 0 道题</span>
+                <button type="button" id="bankBatchSelectPage" class="glass-btn rounded-lg px-2.5 py-1.5 text-xs" onclick="toggleBankPageSelection()">全选本页</button>
+                <button type="button" id="bankBatchClear" class="glass-btn rounded-lg px-2.5 py-1.5 text-xs" onclick="clearBankDeleteSelection()">清空选择</button>
+                <button type="button" id="bankBatchDeleteSubmit" class="glass-btn bank-batch-delete-submit rounded-lg px-2.5 py-1.5 text-xs" onclick="deleteSelectedBankQuestions()" disabled>删除已选</button>
             </div>
 
             <!-- Questions List Scroll -->
@@ -2253,8 +2260,15 @@
                         <input type="checkbox" id="importGenerateAnswers" class="w-4 h-4 text-brand-600 border-slate-300 rounded focus:ring-brand-500 cursor-pointer mt-0.5">
                         <div class="flex-1">
                             <label for="importGenerateAnswers" class="block text-xs font-bold text-slate-700 cursor-pointer">自动生成 AI 解答与详细解析</label>
-                            <span class="text-[10px] text-slate-400 block leading-normal mt-0.5">开启后，AI 会补充缺失的答案和解析。试卷原有的答案会保留。</span>
+                            <span class="text-[10px] text-slate-400 block leading-normal mt-0.5">开启后，AI 只补充缺失的答案和解析。</span>
                         </div>
+                    </div>
+
+                    <div id="importAnswerScreenshotsOption" hidden class="import-config-card hidden p-3 bg-slate-50/80 border border-slate-200/60 rounded-xl shrink-0">
+                        <label class="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input type="checkbox" id="importAnswerScreenshots" onchange="updateImportAnswerOptions()" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+                            <span><span class="font-semibold">解析全部使用原卷截图</span><span class="block mt-1 text-[10px] text-slate-500 leading-normal">请一并提供原卷答案页。无法完整截图的题留空待补，识别文字可在题卡中查看。此模式关闭 AI 补解答。</span></span>
+                        </label>
                     </div>
 
                     <div id="docxVerificationContainer" hidden class="import-config-card hidden p-3 bg-slate-50/80 border border-slate-200/60 rounded-xl shrink-0">

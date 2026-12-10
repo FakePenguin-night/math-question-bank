@@ -836,7 +836,9 @@ def _has_multiple_inline_formula_images(items: list[Any], markdown: str | None =
                   if getattr(item, "item_type", "") == "text"
                   and str(getattr(item, "text", "")).strip() and (box := bounds(item))]
     candidates = {}
+    tight_candidates = {}
     math_context = re.compile(r"函数|方程|等式|不等式|表达式|代数式|关系式|解析式|定义域|值域|向量|数列|集合|矩阵|导数|积分|[=<>≤≥±×÷]")
+    geometry_context = re.compile(r"垂直|平行|夹角|投影|面积|圆锥|抛物线")
     picture_context = re.compile(r"图标|图案|会徽|示意图|插图|图片|照片|标志|装饰|色块|图例|表情")
     for item in items:
         if getattr(item, "item_type", "") != "image" or not (box := bounds(item)):
@@ -847,27 +849,41 @@ def _has_multiple_inline_formula_images(items: list[Any], markdown: str | None =
             overlap = min(y + height, ty + th) - max(y, ty)
             if overlap < min(height, th) * 0.6:
                 continue
-            if 0 <= x - tx - tw <= th * 1.5:
+            if -0.5 <= x - tx - tw <= th * 1.5:
                 left.append((x - tx - tw, text_item, (tx, ty, tw, th)))
-            if 0 <= tx - x - width <= th * 1.5:
+            if -0.5 <= tx - x - width <= th * 1.5:
                 right.append((tx - x - width, text_item, (tx, ty, tw, th)))
         if not left or not right:
             continue
-        _, left_item, left_box = min(left, key=lambda entry: entry[0])
-        _, right_item, right_box = min(right, key=lambda entry: entry[0])
+        left_gap, left_item, left_box = min(left, key=lambda entry: abs(entry[0]))
+        right_gap, right_item, right_box = min(right, key=lambda entry: abs(entry[0]))
         line_height = max(left_box[3], right_box[3])
         if abs(left_box[1] + left_box[3] / 2 - right_box[1] - right_box[3] / 2) > line_height * 0.45:
             continue
         if not (0.65 * line_height <= height <= 2.5 * line_height and 0.45 * line_height <= width <= 30 * line_height):
             continue
         context = str(left_item.text)[-40:] + str(right_item.text)[:40]
-        if not math_context.search(context) or picture_context.search(context):
+        if picture_context.search(context):
+            continue
+        explicit_math = bool(math_context.search(context))
+        tight_join = max(left_gap, right_gap) <= 1.5 and re.search(r"[\u3400-\u9fff]", context)
+        if not explicit_math and not tight_join:
             continue
         if any(max(0, min(x + width, cx + cw) - max(x, cx))
                * max(0, min(y + height, cy + ch) - max(y, cy)) >= 0.8 * min(width * height, cw * ch)
-               for cx, cy, cw, ch in candidates):
+               for cx, cy, cw, ch in (*candidates, *tight_candidates)):
             continue  # Overlaid image/mask layers are one inline region.
-        candidates[box] = (str(left_item.text), str(right_item.text))
+        anchors = (str(left_item.text), str(right_item.text))
+        if explicit_math:
+            candidates[box] = anchors
+        else:
+            tight_candidates[box] = anchors
+    # MathType can replace every symbol in a prose line, leaving neither
+    # neighbour with mathematical notation or an explicit maths keyword.
+    if (markdown and (math_context.search(markdown) or geometry_context.search(markdown))
+            and len(tight_candidates) >= 6
+            and len({round((y + height / 2) / 6) for _, y, _, height in tight_candidates}) >= 3):
+        candidates.update(tight_candidates)
     if len(candidates) < 3:
         return False
     if markdown is None:

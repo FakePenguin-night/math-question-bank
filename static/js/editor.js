@@ -3,6 +3,10 @@ let activeSidebarTab = 'bank'; // 'bank' or 'drafts'
 let currentBankPage = 1;
 let currentDraftPage = 1;
 const PAGE_LIMIT = 20;
+const BANK_BATCH_DELETE_LIMIT = 500;
+const bankDeleteSelection = new Set();
+let bankBatchDeleteActive = false;
+let bankBatchDeletePending = false;
 let bankQuestionsLoadController = null;
 let bankQuestionsLoadSequence = 0;
 let bankQuestionsRetryTimer = null;
@@ -140,6 +144,11 @@ function matchesBankRating(value, {min, max}) {
 
 function switchSidebarTab(tab) {
     activeSidebarTab = tab;
+    if (tab !== 'bank') {
+        bankBatchDeleteActive = false;
+        bankDeleteSelection.clear();
+    }
+    updateBankBatchDeleteControls();
 
     const bankBtn = document.getElementById('sidebarTab-bank');
     const draftsBtn = document.getElementById('sidebarTab-drafts');
@@ -155,6 +164,123 @@ function switchSidebarTab(tab) {
 
         loadDrafts();
     }
+}
+
+function bankPageDeleteCheckboxes() {
+    return [...document.querySelectorAll('#questionsList .bank-delete-checkbox')];
+}
+
+function updateBankBatchDeleteControls() {
+    const toggle = document.getElementById('bankBatchDeleteToggle');
+    if (!toggle) return;
+    const visible = activeSidebarTab === 'bank' && bankBatchDeleteActive;
+    const checkboxes = bankPageDeleteCheckboxes();
+    const allChecked = checkboxes.length > 0 && checkboxes.every(input => bankDeleteSelection.has(Number(input.value)));
+    toggle.hidden = activeSidebarTab !== 'bank';
+    toggle.disabled = bankBatchDeletePending;
+    toggle.textContent = visible ? '退出批量删除' : '批量删除';
+    toggle.setAttribute('aria-pressed', String(visible));
+    document.getElementById('bankBatchDeleteControls').hidden = !visible;
+    document.getElementById('bankBatchDeleteCount').textContent = `已选 ${bankDeleteSelection.size} 道题`;
+    const selectPage = document.getElementById('bankBatchSelectPage');
+    selectPage.textContent = allChecked ? '取消本页全选' : '全选本页';
+    selectPage.disabled = bankBatchDeletePending || !checkboxes.length;
+    document.getElementById('bankBatchClear').disabled = bankBatchDeletePending || !bankDeleteSelection.size;
+    const submit = document.getElementById('bankBatchDeleteSubmit');
+    submit.textContent = bankBatchDeletePending ? '正在删除…' : '删除已选';
+    submit.disabled = bankBatchDeletePending || !bankDeleteSelection.size;
+    for (const checkbox of checkboxes) {
+        checkbox.parentElement.hidden = !visible;
+        checkbox.checked = bankDeleteSelection.has(Number(checkbox.value));
+        checkbox.disabled = bankBatchDeletePending;
+    }
+    for (const button of document.querySelectorAll('#questionsList .bank-single-delete')) {
+        button.hidden = visible;
+    }
+}
+
+function toggleBankBatchDelete() {
+    if (bankBatchDeletePending || activeSidebarTab !== 'bank') return;
+    bankBatchDeleteActive = !bankBatchDeleteActive;
+    bankDeleteSelection.clear();
+    updateBankBatchDeleteControls();
+}
+
+function updateBankDeleteSelection(ids, selected) {
+    if (!bankBatchDeleteActive || bankBatchDeletePending) return;
+    if (selected) {
+        if (new Set([...bankDeleteSelection, ...ids]).size > BANK_BATCH_DELETE_LIMIT) {
+            showToast(`每批最多删除 ${BANK_BATCH_DELETE_LIMIT} 道题。`, 'info');
+        } else {
+            ids.forEach(id => bankDeleteSelection.add(id));
+        }
+    } else {
+        ids.forEach(id => bankDeleteSelection.delete(id));
+    }
+    updateBankBatchDeleteControls();
+}
+
+function toggleBankPageSelection() {
+    const ids = bankPageDeleteCheckboxes().map(input => Number(input.value));
+    updateBankDeleteSelection(ids, !ids.every(id => bankDeleteSelection.has(id)));
+}
+
+function clearBankDeleteSelection() {
+    if (bankBatchDeletePending) return;
+    bankDeleteSelection.clear();
+    updateBankBatchDeleteControls();
+}
+
+async function deleteSelectedBankQuestions() {
+    if (!bankBatchDeleteActive || bankBatchDeletePending || !bankDeleteSelection.size
+            || blockEditorSessionChangeWhileSaving()) return;
+    const ids = [...bankDeleteSelection];
+    if (ids.includes(EditorState.questionId) && isEditorModified()) {
+        showToast('请先保存当前题目的编辑，或关闭编辑后再删除。', 'info');
+        return;
+    }
+    if (!confirm(`确认从本地题库永久删除已选的 ${ids.length} 道题吗？这些题也会从关联试卷中移除。`)) return;
+    bankBatchDeletePending = true;
+    updateBankBatchDeleteControls();
+    let result;
+    try {
+        const response = await fetch('/api/questions/batch-delete', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({question_ids: ids})
+        });
+        result = await response.json();
+        if (!response.ok || result.status !== 'success') {
+            if (response.status === 404 && Array.isArray(result.missing_ids)) {
+                result.missing_ids.forEach(id => bankDeleteSelection.delete(id));
+                if (activeSidebarTab === 'bank') loadQuestions();
+            }
+            showToast(typeof result.detail === 'string' ? result.detail : '批量删除失败。', 'error');
+            return;
+        }
+    } catch (error) {
+        console.error('无法确认批量删除结果:', error);
+        showToast('暂时无法确认删除结果，已刷新题库，请核对后再试。', 'error');
+        if (activeSidebarTab === 'bank') loadQuestions();
+        return;
+    } finally {
+        bankBatchDeletePending = false;
+        updateBankBatchDeleteControls();
+    }
+    clearBankDeleteSelection();
+    if (ids.includes(EditorState.questionId)) {
+        if (isEditorModified()) {
+            invalidatePendingQuestionDetailLoad();
+            EditorState.useDraft({id: EditorState.draftId});
+            document.getElementById('editorTitle').textContent = '录入新数学题';
+        } else {
+            startNewQuestionWithoutPrompt();
+        }
+    }
+    if (activeSidebarTab === 'bank') loadQuestions();
+    loadCategories();
+    refreshRelatedDropdown(undefined, {refreshAfterDelete: true});
+    showToast(`已删除 ${ids.length} 道题。`);
 }
 
 const MAX_QUESTION_SEARCH_RULES = 8;
@@ -3018,13 +3144,18 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
 
                         itemCard.innerHTML = `
                             <div class="bank-question-card-header flex items-start justify-between">
-                                <span class="bank-question-type text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-500 shrink-0 mt-0.5">${window.MathBankSafe.escapeText(typeText)}</span>
+                                <div class="flex items-center shrink-0">
+                                    <label class="bank-delete-choice" hidden>
+                                        <input type="checkbox" class="bank-delete-checkbox h-4 w-4 cursor-pointer" value="${item.id}" aria-label="选择第 ${window.MathBankSafe.escapeAttribute(item.seq_num)} 题">
+                                    </label>
+                                    <span class="bank-question-type text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-500 shrink-0 mt-0.5">${window.MathBankSafe.escapeText(typeText)}</span>
+                                </div>
                                 <div class="bank-question-badges flex items-center gap-1.5 justify-end flex-wrap flex-1 ml-2">
                                     <div class="bank-question-tags">${tagsHtml}</div>
                                     ${difficultyBadge}
                                     <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-brand-50 text-brand-600 shadow-sm">#${window.MathBankSafe.escapeText(item.seq_num)}</span>
                                     <!-- Delete Button -->
-                                    <button type="button" aria-label="删除题目" onclick="event.stopPropagation(); deleteQuestion(${item.id})" class="text-slate-400 hover:text-red-500 p-0.5 rounded hover:bg-slate-100 transition-all opacity-0 group-hover:opacity-100" title="删除">
+                                    <button type="button" aria-label="删除题目" onclick="event.stopPropagation(); deleteQuestion(${item.id})" class="bank-single-delete text-slate-400 hover:text-red-500 p-0.5 rounded hover:bg-slate-100 transition-all opacity-0 group-hover:opacity-100" title="删除">
                                         <i class="fa-solid fa-trash-can text-[10px]"></i>
                                     </button>
                                 </div>
@@ -3053,7 +3184,15 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                             console.error('KaTeX sidebar rendering error: ', e);
                         }
                         
+                        const deleteChoice = itemCard.querySelector('.bank-delete-choice');
+                        deleteChoice?.addEventListener('click', event => event.stopPropagation());
+                        deleteChoice?.querySelector('input').addEventListener('change', event =>
+                            updateBankDeleteSelection([item.id], event.target.checked));
                         itemCard.onclick = () => {
+                            if (bankBatchDeleteActive) {
+                                updateBankDeleteSelection([item.id], !bankDeleteSelection.has(item.id));
+                                return;
+                            }
                             checkAndSwitch(() => selectQuestion(item));
                         };
                         
@@ -3102,6 +3241,7 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                         window.__preserveNewQuestionEditor = false;
                     }
                     qListContainer.removeAttribute('aria-busy');
+                    updateBankBatchDeleteControls();
                     if (bankQuestionsLoadController === requestController) {
                         bankQuestionsLoadController = null;
                     }

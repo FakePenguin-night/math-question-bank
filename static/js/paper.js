@@ -2679,6 +2679,7 @@
                     spellcheck="false">${(meta.title && meta.title.trim()) ? escapeHtml(meta.title) : ''}</h1>
                 ${isShanghai ? '' : '<div class="paper-subject text-slate-900 font-serif select-none">数 学</div>'}
                 <div contenteditable="true"
+                     role="textbox" aria-label="副标题或备注" aria-multiline="true"
                      oninput="updatePaperMeta('subtitle', this.innerText)"
                      onblur="saveMetaToStorage()"
                      title="点击直接在试卷上修改副标题/备注"
@@ -3116,6 +3117,10 @@
     window.rebalanceA4PaperPages = rebalanceA4PaperPages;
 
     function getNumberedPaperSections(cart, meta, getQuestion) {
+        if (meta.paper_type === 'quiz') {
+            return [{type: '__quiz_all__', items: cart.filter(item => getQuestion(item)?.content?.trim())
+                .map((item, index) => ({...item, questionNumber: index + 1}))}];
+        }
         const grouped = new Map();
         for (const item of cart) {
             const question = getQuestion(item);
@@ -3200,7 +3205,7 @@
                 }
             }
 
-            blocks.push({
+            if (meta.paper_type !== 'quiz') blocks.push({
                 type: 'section_title',
                 qType: qType,
                 html: `
@@ -3220,6 +3225,8 @@
             items.forEach((item, subIdx) => {
                 const globalQIndex = item.questionNumber;
                 const q = window.PaperStore.questionsMap[item.id];
+                const qType = q?.question_type || 'single_choice';
+                const writtenType = isWrittenQuestionType(qType);
                 const rawContent = q?.content ?? '';
                 const figAlign = getQuestionFigAlign(q);
                 const figSize = getQuestionFigSize(q);
@@ -3348,7 +3355,7 @@
                 }
 
                 const numberHtml = `<span class="paper-question-number text-slate-900">${globalQIndex}.</span>`;
-                const pointsHtml = Number(item.score) > 0
+                const pointsHtml = meta.paper_type !== 'quiz' && Number(item.score) > 0
                     ? `<span class="paper-written-points">（${Number(item.score)}&nbsp;分）</span>` : '';
                 const itemHtml = `
                     <div class="paper-q-item group relative text-[13px] leading-normal font-serif p-2 rounded-xl border border-transparent hover:border-brand-200 hover:bg-brand-50/30 transition-colors duration-200 cursor-grab active:cursor-grabbing mb-2"
@@ -3461,7 +3468,7 @@
         cart.forEach((item) => {
             const q = window.PaperStore.questionsMap[item.id];
             const t = q ? q.question_type : 'single_choice';
-            if (t === qType) {
+            if (qType === '__quiz_all__' || t === qType) {
                 itemsOfType.push(item);
             }
         });
@@ -3478,7 +3485,7 @@
         cart.forEach((item, idx) => {
             const q = window.PaperStore.questionsMap[item.id];
             const t = q ? q.question_type : 'single_choice';
-            if (t === qType) {
+            if (qType === '__quiz_all__' || t === qType) {
                 newCart[idx] = itemsOfType[subIdx];
                 subIdx++;
             }
@@ -3513,7 +3520,7 @@
     function getPaperDragTargetPosition(cart, questionsMap, qType, sourceId, targetId, placeAfter) {
         const items = cart.filter(item => {
             const question = questionsMap[item.id];
-            return question && question.question_type === qType;
+            return question && (qType === '__quiz_all__' || question.question_type === qType);
         });
         const fromIndex = items.findIndex(item => item.id === sourceId);
         const targetIndex = items.findIndex(item => item.id === targetId);
@@ -3541,7 +3548,7 @@
             dragPlaceholder = document.createElement('div');
             dragPlaceholder.className = 'paper-drag-placeholder border-2 border-dashed border-brand-500 bg-brand-50/70 rounded-xl my-2 flex items-center justify-center text-xs font-semibold text-brand-600 shadow-inner transition-all duration-200 select-none';
             dragPlaceholder.style.height = `${Math.max(48, card.offsetHeight - 8)}px`;
-            dragPlaceholder.innerHTML = '<span class="flex items-center space-x-1.5"><i class="fa-solid fa-arrow-down-long text-brand-500 animate-bounce"></i> <span>释放在同题型内插入试题</span></span>';
+            dragPlaceholder.innerHTML = `<span class="flex items-center space-x-1.5"><i class="fa-solid fa-arrow-down-long text-brand-500 animate-bounce"></i> <span>${qType === '__quiz_all__' ? '释放以调整练习题顺序' : '释放在同题型内插入试题'}</span></span>`;
             // The placeholder is a sibling of the card, so its drop does not
             // bubble through the card's inline handlers.
             dragPlaceholder.addEventListener('dragover', event => {
@@ -3903,7 +3910,7 @@
         output.innerHTML = `<header><h1>${escapeHtml(title)}</h1><p>答案与解析</p></header>`;
         for (const { type, items } of sections) {
             const section = document.createElement('section');
-            section.innerHTML = `<h2>${escapeHtml(getQuestionTypeCn(type))}</h2>`;
+            section.innerHTML = meta.paper_type === 'quiz' ? '' : `<h2>${escapeHtml(getQuestionTypeCn(type))}</h2>`;
             output.append(section);
             for (const { id, questionNumber } of items) {
                 const entry = document.createElement('div');

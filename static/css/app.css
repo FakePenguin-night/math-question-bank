@@ -938,7 +938,17 @@ html.init-ws-paper #appNavPaper {
 
 .a4-paper-sheet,
 .a4-paper-sheet .font-serif { font-family: "Times New Roman", "Songti SC", SimSun, serif; }
-.a4-paper-sheet .title-header-group { margin-bottom: 8px; }
+.a4-paper-sheet .title-header-group {
+    margin-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+.a4-paper-sheet :is(.canvas-meta-title, .canvas-meta-subtitle) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
 .a4-paper-sheet .paper-page-content { display: flow-root; }
 .a4-paper-sheet .canvas-meta-title {
     font-size: var(--paper-title-size, 24px);
@@ -1142,12 +1152,19 @@ html.init-ws-paper #appNavPaper {
 .paper-secret-restore { top: -26px; left: 0; }
 .paper-notice-restore { right: 0; bottom: -20px; }
 .a4-paper-sheet .canvas-meta-subtitle:empty {
-    position: relative; display: block; height: 0; min-height: 0;
-    margin: 0 !important; padding: 0 !important; line-height: 0;
+    /* Keep a real editable hit area. A zero-height field with an absolutely
+       positioned placeholder overlaps the title and cannot reliably focus. */
+    display: block;
+    min-width: min(300px, 100%);
+    min-height: var(--paper-subtitle-leading, 21.3333px);
 }
 .a4-paper-sheet .canvas-meta-subtitle:empty::before {
-    position: absolute; right: 0; top: -14px; white-space: nowrap;
-    font-size: 10px; line-height: 14px; opacity: .5;
+    position: static;
+    white-space: normal;
+    pointer-events: none;
+    font-size: 12px;
+    line-height: inherit;
+    opacity: .75;
 }
 .a4-paper-sheet .solution-space-zone[data-solution-space-cm="0"] {
     height: 0 !important; min-height: 0 !important; margin: 0 !important;
@@ -3368,6 +3385,30 @@ td img.mb-inline-image-size-large { max-height: var(--mb-image-table-max-height,
     color: var(--text-primary);
     font-size: 0.82rem;
     font-weight: 760;
+}
+
+.bank-batch-delete-controls:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.bank-batch-delete-submit {
+    color: #b91c1c;
+}
+
+.bank-batch-delete-controls button:disabled {
+    opacity: .5;
+}
+
+.bank-delete-choice:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    margin-right: 6px;
 }
 
 .bank-list-toolbar small {

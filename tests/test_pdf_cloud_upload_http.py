@@ -40,6 +40,7 @@ assert main.PDF_CLOUD_ONLY is True
 STRATEGY = os.environ["MATHBANK_ISOLATED_PDF_STRATEGY"]
 RETRY = os.environ.get("MATHBANK_ISOLATED_PDF_RETRY", "")
 IMAGE_PAPER = os.environ.get("MATHBANK_ISOLATED_IMAGE_PAPER") == "1"
+SCREENSHOT_MODE = os.environ.get("MATHBANK_ISOLATED_ANSWER_SCREENSHOTS", "")
 CURRICULUM = {"必修二": {"9. 统计": ["9.2 用样本估计总体"]}}
 main.METADATA_CACHE = {"curriculum_version": "A", "curriculum": CURRICULUM}
 main.schedule_database_export = lambda *_a, **_k: None
@@ -204,6 +205,11 @@ with TestClient(main.app) as client:
     request_id = str(uuid.uuid4())
     upload_fields = {"client_request_id": request_id, "pdf_strategy": STRATEGY,
                      "pdf_verify_suspicions": "false", "paper_title": "cloud-only-fixture"}
+    if SCREENSHOT_MODE:
+        upload_fields.update(pdf_answer_screenshots=SCREENSHOT_MODE, generate_answers="true")
+        from mathbank import pdf_answer_screenshots as screenshots
+        if SCREENSHOT_MODE == "false":
+            screenshots.prefer_answer_screenshots = forbidden
     if IMAGE_PAPER:
         upload_fields.update(paper_title="多页图片试卷", generate_answers="true")
         endpoint = "/api/upload/image-paper-task"
@@ -227,6 +233,24 @@ with TestClient(main.app) as client:
     assert upload.status_code == 200, upload.text
     assert "project_id" not in upload.json() and not upload.json().get("reused_project")
     task_id = upload.json()["task_id"]
+    if SCREENSHOT_MODE:
+        task = settled(client, task_id)
+        assert len(task["data"]) == (3 if IMAGE_PAPER else 2)
+        saved_options = main.DOCUMENT_TASKS.snapshot(task_id)["document_input"]["options"]
+        assert saved_options["pdf_answer_screenshots"] is (SCREENSHOT_MODE == "true")
+        if SCREENSHOT_MODE == "true":
+            assert task["generate_answers"] is False
+            assert "pdf_answer_screenshots" in task["diagnostics"]
+            assert all(not row["answer_markdown"] and row["document_import_answer_screenshot_pending"]
+                       for row in task["data"])
+            assert task["data"][0]["document_import_answer_transcription"]
+        else:
+            assert task["generate_answers"] is True
+            assert "pdf_answer_screenshots" not in task["diagnostics"]
+            assert task["data"][0]["answer_markdown"]
+        print("SCREENSHOT_MODE_OK=1")
+        main.DOCUMENT_TASKS.shutdown()
+        raise SystemExit(0)
     if IMAGE_PAPER:
         duplicate = client.post(endpoint, files=image_files, data=upload_fields)
         assert duplicate.status_code == 200 and duplicate.json()["task_id"] == task_id, duplicate.text
@@ -338,7 +362,7 @@ main.DOCUMENT_TASKS.shutdown()
 '''
 
 
-def run_cloud_upload(tmp_path, strategy, retry="", *, image_paper=False):
+def run_cloud_upload(tmp_path, strategy, retry="", *, image_paper=False, screenshot_mode=""):
     root = Path(__file__).resolve().parents[1]
     workspace = tmp_path / "source-only-cloud-workspace"
     workspace.mkdir()
@@ -351,7 +375,8 @@ def run_cloud_upload(tmp_path, strategy, retry="", *, image_paper=False):
     runner = workspace / "isolated_cloud_upload.py"
     runner.write_text(SCENARIO, encoding="utf-8")
     environment = dict(os.environ, PYTHONPATH=str(workspace), MATHBANK_ISOLATED_PDF_STRATEGY=strategy,
-                       MATHBANK_ISOLATED_PDF_RETRY=retry, MATHBANK_ISOLATED_IMAGE_PAPER="1" if image_paper else "0")
+                       MATHBANK_ISOLATED_PDF_RETRY=retry, MATHBANK_ISOLATED_IMAGE_PAPER="1" if image_paper else "0",
+                       MATHBANK_ISOLATED_ANSWER_SCREENSHOTS=screenshot_mode)
     result = subprocess.run([sys.executable, str(runner)], cwd=workspace, env=environment,
                             capture_output=True, encoding="utf-8", timeout=60)
     assert result.returncode == 0, result.stdout[-7000:] + "\n" + result.stderr[-7000:]
@@ -368,6 +393,15 @@ def test_original_cloud_pdf_upload_uses_api_bodies_without_local_draft(tmp_path,
 
 def test_image_paper_runs_the_existing_pdf_workflow(tmp_path):
     assert "IMAGE_PAPER_OK=1" in run_cloud_upload(tmp_path, "layout_aware", image_paper=True)
+
+
+@pytest.mark.parametrize("image_paper,strategy,mode", [
+    (False, "force_ocr", "true"),
+    (False, "layout_aware", "false"),
+    (True, "layout_aware", "true"),
+])
+def test_pdf_and_image_upload_route_answer_screenshot_mode(tmp_path, image_paper, strategy, mode):
+    assert "SCREENSHOT_MODE_OK=1" in run_cloud_upload(tmp_path, strategy, image_paper=image_paper, screenshot_mode=mode)
 
 
 @pytest.mark.parametrize("strategy,retry,receipt", [

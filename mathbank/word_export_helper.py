@@ -2397,14 +2397,17 @@ def build_word_document(
     next_number = 1
     section_index = 0
     labels = custom_type_labels(question_types)
-    for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
-        items = grouped.get(q_type, [])
+    sections = ([("", prepared)] if paper_type == "quiz" else
+                [(kind, grouped.get(kind, []))
+                 for kind in paper_type_order(grouped, paper_type, question_types, section_order)])
+    for q_type, items in sections:
         if not items:
             continue
         ordered_items.extend(items)
         section_index += 1
         current = EXAM_19_STARTS[q_type] if paper_type == "exam_19" else next_number
-        builder.add_section_heading(q_type, items, paper_type, section_index, labels, start_number=current)
+        if paper_type != "quiz":
+            builder.add_section_heading(q_type, items, paper_type, section_index, labels, start_number=current)
         for item in items:
             number_by_object[id(item)] = current
             builder.add_question(item, current)

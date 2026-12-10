@@ -920,6 +920,7 @@ def build_latex_document(
     questions_data: list of dicts with keys 'question' (Question dict) and 'score' (int).
     """
     is_practice = paper_type == "practice"
+    is_quiz = paper_type == "quiz"
     is_shanghai = paper_type == SHANGHAI_TEMPLATE
     paper_title = title.strip() or ("数学练习" if is_practice else "2025 年普通高等学校招生全国统一考试(模拟卷)")
     if is_practice:
@@ -1085,6 +1086,8 @@ def build_latex_document(
         lines.extend([
             r"\fancypagestyle{mathbankpractice}{",
             r"  \fancyhf{}",
+            # Recompute the header and footer widths from the practice geometry.
+            r"  \fancyhfoffset[L,R]{0pt}",
             rf"  \fancyhead[L]{{\includegraphics[height=11mm]{{{PRACTICE_BIRD_FILENAME}}}}}",
             rf"  \fancyhead[R]{{\small {header_title}}}",
             r"  \fancyfoot[L]{\small 第 \thepage\ 页}",
@@ -1171,6 +1174,9 @@ def build_latex_document(
     question_number = 1
     ordered_types = paper_type_order(grouped, paper_type, question_types, section_order)
     sections = [("", questions_data)] if is_practice else [(kind, grouped[kind]) for kind in ordered_types if grouped.get(kind)]
+    if is_quiz:
+        sections = [(item.get("question", {}).get("question_type", "single_choice"), [item])
+                    for item in questions_data]
     for q_type, items in sections:
         written_type = is_written_question_type(q_type)
         type_label = _escape_paper_type_label(labels.get(q_type, q_type))
@@ -1219,7 +1225,7 @@ def build_latex_document(
             else:
                 section_header = f"{'解答题' if q_type == 'detailed_answer' else type_label}：本题共 {count} 小题，共 {sec_score} 分。解答应写出文字说明、证明过程或演算步骤。"
             
-        if not is_practice:
+        if not (is_practice or is_quiz):
             lines.append(f"\\section{{\n  {section_header}\n}}")
             lines.append("")
 
@@ -1288,7 +1294,7 @@ def build_latex_document(
                 ),
             )
             env_name = "problem" if written_type else "question"
-            points_arg = f"[points = {q_score}]" if written_type and not is_practice else ""
+            points_arg = f"[points = {q_score}]" if written_type and not (is_practice or is_quiz) else ""
 
             default_fig_align = "bottom_right" if paper_type == "quiz" else "right"
             fig_align = q.get("figure_align")

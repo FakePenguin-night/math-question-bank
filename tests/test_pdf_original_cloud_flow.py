@@ -112,7 +112,54 @@ def _replace_statement_block(node, current, original, *, count=1):
 
 def _upstream_function_copy(node):
     node = deepcopy(node)
-    if node.name == "parse_paper_text_internal":
+    if node.name == "run_pdf_parsing_task":
+        # Screenshot mode changes the answer representation and its preview only.
+        assert node.args.args[-1].arg == "pdf_answer_screenshots"
+        assert _ast_key(node.args.defaults[-1]) == _ast_key(ast.Constant(value=None))
+        node.args.args.pop()
+        node.args.defaults.pop()
+        _replace_statement_block(node, r'''
+from mathbank.pdf_answer_screenshots import keep_only_answer_screenshots, prefer_answer_screenshots
+''', "")
+        _replace_statement_block(node, r'''
+if pdf_answer_screenshots is not False:
+    screenshot_evidence = diagnostics
+    if pdf_answer_screenshots is True and layout_result is None:
+        # Bind the crops to exact source ranges without changing the parsed cards.
+        source = re.sub(r"<!-- MATHBANK_PDF_PAGE:\d+ -->", "", source_content)
+        _, locks = lock_visible_math(source, task_id.replace("-", "")[:16])
+        screenshot_evidence = reconcile_visible_math(copy.deepcopy(final_questions), locks, source)
+    acquired = False
+    try:
+        while not acquired:
+            check_pdf_cancelled()
+            acquired = PDF_OCR_SEMAPHORE.acquire(timeout=0.25)
+        diagnostics["pdf_answer_screenshots"] = prefer_answer_screenshots(
+            final_questions, screenshot_evidence, source_pages, page_urls,
+            [number + 1 for number in target_page_indices],
+            output_dir=Path(TMP_UPLOAD_DIR), url_prefix=f"/{UPLOAD_DIR_REL}/tmp",
+            register_asset=register_figure_asset, check_cancelled=check_pdf_cancelled,
+                pdf_bytes=file_bytes if pdf_answer_screenshots is True else None,
+                figure_pages=(layout_result or {}).get("pages", ()),
+            progress=lambda message: DOCUMENT_TASKS.update(task_id, log=message),
+        )
+    finally:
+        if acquired:
+            PDF_OCR_SEMAPHORE.release()
+''', "")
+        _replace_statement_block(node, r'''
+if pdf_answer_screenshots is True:
+    keep_only_answer_screenshots(final_questions)
+''', "")
+        _replace_statement_block(node, r'''
+if pdf_answer_screenshots is True:
+    keep_only_answer_screenshots(cards)
+''', "")
+        _replace_statement_block(node, r'''
+if pdf_answer_screenshots is True:
+    keep_only_answer_screenshots(preview["data"])
+''', "")
+    elif node.name == "parse_paper_text_internal":
         model_config = [(arg, value) for arg, value in zip(node.args.kwonlyargs, node.args.kw_defaults)
                         if arg.arg == "model_config"]
         assert len(model_config) == 1 and _ast_key(model_config[0][1]) == _ast_key(ast.Constant(value=""))
@@ -215,8 +262,12 @@ PDF_AUXILIARY_TOLERANCE_SHA256 = {
 
 
 # Reviewed in the PDF test branch: guard corrupt choice grids and refine
-# figure crops from physical source evidence. Preserve older provenance above.
-PDF_FIDELITY_MODULE_SHA256 = {'pdf_figures.py': '0040446c7e9e3f0d3c2a52090041e7bbc038635c480e13f7def10fa933fc1c5a', 'pdf_inspector_helper.py': '73f30b1dc0f51f6cdc8767f0cf5cebb764b3822f449327c1fa46fa404987da94'}
+# figure crops from physical source evidence, and reject native text that
+# dropped a dense run of inline formula bitmaps. Preserve older provenance above.
+PDF_FIDELITY_MODULE_SHA256 = {
+    "pdf_figures.py": "0040446c7e9e3f0d3c2a52090041e7bbc038635c480e13f7def10fa933fc1c5a",
+    "pdf_inspector_helper.py": "3c874fb2a569ffd0771230043091728aa5ab2558df2a60ad7af6998b07831349",
+}
 
 
 @pytest.mark.parametrize("filename", MODULE_HASHES)

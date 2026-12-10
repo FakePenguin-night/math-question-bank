@@ -547,6 +547,8 @@ async def app_lifespan(_app: FastAPI):
         yield
         return
 
+    from mathbank.windows_asyncio import install_disconnect_cleanup
+    restore_disconnect_cleanup = install_disconnect_cleanup()
     from mathbank.tiered_storage import get_storage
     tiered_storage = get_storage()
     if tiered_storage:
@@ -590,6 +592,7 @@ async def app_lifespan(_app: FastAPI):
 
             await asyncio.to_thread(DATABASE_EXPORT_QUEUE.close)
         DOCUMENT_TASKS.shutdown(wait=False)
+        restore_disconnect_cleanup()
 
 
 app = FastAPI(title="本地化数学题库管理系统 API", lifespan=app_lifespan)
@@ -4526,53 +4529,45 @@ def remove_association(
         db.rollback()
         raise HTTPException(status_code=400, detail=f"解除关联失败: {str(e)}")
 
-@app.delete("/api/questions/{question_id}")
-@serialize_asset_lifecycle
-def delete_question(
-    question_id: int,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
-):
-    db_question = db.query(Question).filter(Question.id == question_id).first()
-    if not db_question:
+MAX_BATCH_DELETE_QUESTIONS = 500
+
+
+def _delete_questions(db: Session, question_ids: list[int], background_tasks: BackgroundTasks, *, batch=False):
+    questions = db.query(Question).filter(Question.id.in_(question_ids)).all()
+    if len(questions) != len(question_ids):
+        if batch:
+            found_ids = {question.id for question in questions}
+            return JSONResponse(status_code=404, content={
+                "detail": "部分已选题目已不存在，未执行批量删除。",
+                "missing_ids": [question_id for question_id in question_ids if question_id not in found_ids],
+            })
         raise HTTPException(status_code=404, detail="未找到对应的题目")
-        
-    image_paths_to_check = list(db_question.image_paths)
+
+    image_paths_to_check = [path for question in questions for path in question.image_paths]
     try:
-        from sqlalchemy import func
         from mathbank.database import QuestionSourceLabel
 
         affected_reference_labels = {
             (row.book_key, row.label_key)
-            for row in db.query(QuestionSourceLabel).filter_by(question_id=question_id)
+            for row in db.query(QuestionSourceLabel).filter(QuestionSourceLabel.question_id.in_(question_ids))
         }
 
-        affected_paper_ids = [
-            paper_id
-            for (paper_id,) in db.query(PaperQuestion.paper_id)
-            .filter(PaperQuestion.question_id == question_id)
-            .distinct()
-            .all()
-        ]
-        if affected_paper_ids:
-            remaining_scores = dict(
-                db.query(
-                    PaperQuestion.paper_id,
-                    func.coalesce(func.sum(PaperQuestion.score), 0),
-                )
-                .filter(
-                    PaperQuestion.paper_id.in_(affected_paper_ids),
-                    PaperQuestion.question_id != question_id,
-                )
-                .group_by(PaperQuestion.paper_id)
-                .all()
-            )
-            for paper in db.query(Paper).filter(
-                Paper.id.in_(affected_paper_ids)
-            ):
-                paper.total_score = int(remaining_scores.get(paper.id, 0))
-        db.delete(db_question)
+        # Resolve affected papers before the question cascades remove the links.
+        papers = db.query(Paper).filter(Paper.id.in_(
+            db.query(PaperQuestion.paper_id).filter(PaperQuestion.question_id.in_(question_ids)).statement
+        )).all()
+        for question in questions:
+            db.delete(question)
         db.flush()
+        for offset in range(0, len(papers), MAX_BATCH_DELETE_QUESTIONS):
+            paper_batch = papers[offset:offset + MAX_BATCH_DELETE_QUESTIONS]
+            remaining_scores = dict(
+                db.query(PaperQuestion.paper_id, func.sum(PaperQuestion.score))
+                .filter(PaperQuestion.paper_id.in_([paper.id for paper in paper_batch]))
+                .group_by(PaperQuestion.paper_id)
+            )
+            for paper in paper_batch:
+                paper.total_score = int(remaining_scores.get(paper.id) or 0)
         refresh_reference_targets_for_labels(db, affected_reference_labels)
         db.commit()
     except Exception as e:
@@ -4594,7 +4589,27 @@ def delete_question(
     # Auto export database to files for Git synchronization and AI referencing (Async Background Task)
     schedule_database_export(background_tasks, operation="delete_question")
 
+    if batch:
+        return {"status": "success", "deleted_ids": question_ids}
     return {"status": "success", "message": "题目删除成功"}
+
+
+@app.delete("/api/questions/{question_id}")
+@serialize_asset_lifecycle
+def delete_question(question_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    return _delete_questions(db, [question_id], background_tasks)
+
+
+@app.post("/api/questions/batch-delete")
+@serialize_asset_lifecycle
+def batch_delete_questions(payload: dict, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    question_ids = payload.get("question_ids")
+    if (set(payload) != {"question_ids"} or not isinstance(question_ids, list)
+            or not 1 <= len(question_ids) <= MAX_BATCH_DELETE_QUESTIONS
+            or any(type(value) is not int or not 0 < value <= 2**63 - 1 for value in question_ids)
+            or len(set(question_ids)) != len(question_ids)):
+        raise HTTPException(status_code=400, detail=f"请选择 1–{MAX_BATCH_DELETE_QUESTIONS} 道不同的有效题目。")
+    return _delete_questions(db, question_ids, background_tasks, batch=True)
 
 # ----------------- Category Hierarchy Autocomplete API -----------------
 
@@ -6575,6 +6590,7 @@ def run_pdf_parsing_task(
     pdf_mineru_figures="system",
     pdf_ocr_engine="existing",
     pdf_parse_model="",
+    pdf_answer_screenshots=None,
 ):
     """PDF parsing with bounded OCR concurrency and cooperative cancellation."""
 
@@ -6583,6 +6599,7 @@ def run_pdf_parsing_task(
     from mathbank.pdf_fidelity import clean_empty_fraction_wrappers, enforce_source_fields, protect_choice_grids
     from mathbank.mineru_api import mineru_api_token, mineru_pdf_figures_enabled
     from mathbank.pdf_request_pipeline import iter_pdf_page_requests
+    from mathbank.pdf_answer_screenshots import keep_only_answer_screenshots, prefer_answer_screenshots
     from mathbank.pdf_vision_request import PDFVisionRequestError
     from mathbank.pdf_partial import (SCHEMA as PDF_PARTIAL_SCHEMA, source_binding,
         checkpoint_summary, complete_boundary_drafts, merge_partial_drafts,
@@ -7197,6 +7214,8 @@ def run_pdf_parsing_task(
                 drafts, isolated = complete_boundary_drafts(pages,
                     source_sha256=hashlib.sha256(file_bytes).hexdigest(), paper_title=title)
                 cards = merge_partial_drafts((recovery or {}).get("cards") or [], drafts)
+                if pdf_answer_screenshots is True:
+                    keep_only_answer_screenshots(cards)
                 state = {"schema": PDF_PARTIAL_SCHEMA, "task_id": task_id,
                     "binding": source_binding(original_input), "source_sha256": hashlib.sha256(file_bytes).hexdigest(),
                     "phase": "page_retry", "failed_pages": [item["page_number"] for item in diagnostics["pdf_failed_pages"]],
@@ -7525,6 +7544,8 @@ def run_pdf_parsing_task(
                     for index, question in enumerate(final_questions):
                         question["pdf_review_card_id"] = f"{task_id}-{index}"
                     preview = {"pdf_review_preview": True, "data": copy.deepcopy(final_questions)}
+                    if pdf_answer_screenshots is True:
+                        keep_only_answer_screenshots(preview["data"])
                 review_updated = DOCUMENT_TASKS.update(
                     task_id, status="source_verification", progress=90,
                     **preview,
@@ -7569,6 +7590,32 @@ def run_pdf_parsing_task(
             enforced = enforce_source_fields(final_questions, source_content, layout_result)
             if any(enforced.values()):
                 diagnostics["pdf_source_fields_reapplied"] = enforced
+        if pdf_answer_screenshots is not False:
+            screenshot_evidence = diagnostics
+            if pdf_answer_screenshots is True and layout_result is None:
+                # Bind the crops to exact source ranges without changing the parsed cards.
+                source = re.sub(r"<!-- MATHBANK_PDF_PAGE:\d+ -->", "", source_content)
+                _, locks = lock_visible_math(source, task_id.replace("-", "")[:16])
+                screenshot_evidence = reconcile_visible_math(copy.deepcopy(final_questions), locks, source)
+            acquired = False
+            try:
+                while not acquired:
+                    check_pdf_cancelled()
+                    acquired = PDF_OCR_SEMAPHORE.acquire(timeout=0.25)
+                diagnostics["pdf_answer_screenshots"] = prefer_answer_screenshots(
+                    final_questions, screenshot_evidence, source_pages, page_urls,
+                    [number + 1 for number in target_page_indices],
+                    output_dir=Path(TMP_UPLOAD_DIR), url_prefix=f"/{UPLOAD_DIR_REL}/tmp",
+                    register_asset=register_figure_asset, check_cancelled=check_pdf_cancelled,
+                    pdf_bytes=file_bytes if pdf_answer_screenshots is True else None,
+                    figure_pages=(layout_result or {}).get("pages", ()),
+                    progress=lambda message: DOCUMENT_TASKS.update(task_id, log=message),
+                )
+            finally:
+                if acquired:
+                    PDF_OCR_SEMAPHORE.release()
+        if pdf_answer_screenshots is True:
+            keep_only_answer_screenshots(final_questions)
         make_source_review_advisory(final_questions, diagnostics)
         DOCUMENT_TASKS.check_cancelled(task_id)
         if recovery is not None:
@@ -7736,7 +7783,8 @@ def _queue_document_upload(content, filename, document_type, client_request_id, 
 
 PDF_MINERU_FIGURE_MODES = frozenset({"system", "mineru", "existing"})
 PDF_OCR_ENGINES = frozenset({"existing", "mineru"})
-PDF_OPTIONAL_SETTINGS = frozenset({"whole_page_ocr_dpi", "pdf_mineru_figures", "pdf_ocr_engine", "pdf_parse_model"})
+PDF_OPTIONAL_SETTINGS = frozenset({"whole_page_ocr_dpi", "pdf_mineru_figures", "pdf_ocr_engine", "pdf_parse_model",
+                                   "pdf_answer_screenshots"})
 
 
 def _valid_pdf_split_model(value):
@@ -7758,6 +7806,7 @@ def upload_pdf_task(
     pdf_mineru_figures: str = Form("system"),
     pdf_ocr_engine: str = Form("existing"),
     pdf_parse_model: str = Form(""),
+    pdf_answer_screenshots: Optional[bool] = Form(None),
 ):
     try:
         from mathbank.mineru_api import mineru_api_token
@@ -7774,7 +7823,7 @@ def upload_pdf_task(
             raise HTTPException(status_code=400, detail="请在 API 设置中填写 MinerU API Token。")
         if pdf_parse_model and not resolve_text_provider(pdf_parse_model).api_key:
             raise HTTPException(status_code=400, detail="所选拆题 API 尚未配置凭证，请检查 API 设置。")
-        generate_answers_bool = generate_answers.lower() in ("true", "1", "yes")
+        generate_answers_bool = generate_answers.lower() in ("true", "1", "yes") and pdf_answer_screenshots is not True
         
         # 验证文件扩展名
         filename = file.filename or ""
@@ -7811,6 +7860,8 @@ def upload_pdf_task(
             visual_options["pdf_ocr_engine"] = pdf_ocr_engine
         if pdf_parse_model:
             visual_options["pdf_parse_model"] = pdf_parse_model
+        if pdf_answer_screenshots is not None:
+            visual_options["pdf_answer_screenshots"] = pdf_answer_screenshots
         options.update(visual_options)
         worker = partial(run_pdf_parsing_task, **visual_options) if visual_options else run_pdf_parsing_task
         return _queue_document_upload(content, filename, "pdf", client_request_id, options,
@@ -7832,6 +7883,7 @@ def upload_image_paper_task(
     paper_title: str = Form(""),
     pdf_verify_suspicions: bool = Form(True),
     pdf_parse_model: str = Form(""),
+    pdf_answer_screenshots: Optional[bool] = Form(None),
 ):
     from mathbank.image_paper import build_image_paper
 
@@ -7850,6 +7902,9 @@ def upload_image_paper_task(
     visual_options = {"pdf_mineru_figures": "existing"}
     if pdf_parse_model:
         visual_options["pdf_parse_model"] = pdf_parse_model
+    if pdf_answer_screenshots is not None:
+        visual_options["pdf_answer_screenshots"] = pdf_answer_screenshots
+    generate_answers = generate_answers and pdf_answer_screenshots is not True
     options = dict(
         generate_answers=generate_answers, page_range=None, pdf_strategy="layout_aware",
         pdf_verify_suspicions=pdf_verify_suspicions, paper_title=paper_title.strip(),
@@ -8310,6 +8365,7 @@ def resume_document_task(task_id: str):
                 or options.get("pdf_mineru_figures", "system") not in PDF_MINERU_FIGURE_MODES
                 or options.get("pdf_ocr_engine", "existing") not in PDF_OCR_ENGINES
                 or not _valid_pdf_split_model(options.get("pdf_parse_model", ""))
+                or type(options.get("pdf_answer_screenshots", False)) is not bool
                 or (options.get("page_range") is not None and not isinstance(options["page_range"], str))))
             or (source["document_type"] == "docx" and type(options.get("docx_verify_suspicions")) is not bool)):
         raise HTTPException(status_code=409, detail="原文档解析设置无效，请重新上传。")

@@ -3579,6 +3579,12 @@
         }
 
         function updateImportSourceView(kind) {
+            const screenshotOption = document.getElementById('importAnswerScreenshotsOption');
+            if (screenshotOption) {
+                screenshotOption.hidden = kind !== 'pdf' && kind !== 'images';
+                screenshotOption.classList.toggle('hidden', screenshotOption.hidden);
+                updateImportAnswerOptions();
+            }
             const wordVerification = document.getElementById('docxVerificationContainer');
             if (wordVerification) {
                 wordVerification.hidden = kind !== 'docx';
@@ -3602,6 +3608,14 @@
             summary.textContent = instructions[kind] || '';
         }
 
+        function updateImportAnswerOptions() {
+            const option = document.getElementById('importAnswerScreenshotsOption');
+            const generateAnswers = document.getElementById('importGenerateAnswers');
+            if (generateAnswers) {
+                generateAnswers.disabled = Boolean(option && !option.hidden
+                    && document.getElementById('importAnswerScreenshots')?.checked);
+            }
+        }
 
         function openImportModal() {
             if (typeof window.selectWorkspace === 'function') {
@@ -4461,6 +4475,12 @@
         }
 
         function configureParsedPdfImageReplacement(card, question, index, contentText, answerText) {
+            const stemActions = card.querySelector('.card-stem-image-reselect');
+            if (stemActions) {
+                stemActions.replaceChildren();
+                stemActions.hidden = true;
+                stemActions.classList.remove('flex');
+            }
             if (!question || card.__sourceQuestion !== question || !window.pdfPageImages?.length) return;
             const snapshots = {content: contentText, answer_markdown: answerText};
             ['content', 'answer_markdown'].forEach(field => {
@@ -4469,6 +4489,7 @@
                 const spans = window.MathBankImageAssets.spans(snapshots[field]);
                 const images = [...preview.querySelectorAll('img')];
                 const paths = new Set(images.map(image => window.MathBankSafe.safeImageUrl(image.getAttribute('src'))).filter(Boolean));
+                const stemTargets = new Map();
                 paths.forEach(path => {
                     const rendered = images.filter(image => window.MathBankSafe.safeImageUrl(image.getAttribute('src')) === path);
                     const matches = spans.filter(span => span.path === path);
@@ -4502,8 +4523,27 @@
                         image.addEventListener('keydown', event => {
                             if (event.key === 'Enter' || event.key === ' ') replace(event);
                         });
+                        if (field === 'content') stemTargets.set(image, {path, replace});
                     });
                 });
+                if (field !== 'content' || !stemActions || !stemTargets.size) return;
+                images.filter(image => stemTargets.has(image)).forEach((image, position) => {
+                    const {path, replace} = stemTargets.get(image);
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'glass-btn inline-flex items-center gap-2 rounded-lg px-2 py-1 text-[11px] font-semibold';
+                    const thumbnail = document.createElement('img');
+                    thumbnail.src = path;
+                    thumbnail.alt = '';
+                    thumbnail.loading = 'lazy';
+                    thumbnail.className = 'h-6 w-8 shrink-0 rounded bg-white object-contain';
+                    button.append(thumbnail, stemTargets.size === 1
+                        ? '重新选取此图' : `重新选取第 ${position + 1} 张图`);
+                    button.addEventListener('click', replace);
+                    stemActions.append(button);
+                });
+                stemActions.hidden = false;
+                stemActions.classList.add('flex');
             });
         }
 
@@ -5053,7 +5093,7 @@
             runBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin inline-block"></i> <span>正在全力拆解中...</span>';
 
             const generateAnswersCheckbox = document.getElementById('importGenerateAnswers');
-            const generateAnswers = generateAnswersCheckbox ? generateAnswersCheckbox.checked : false;
+            const generateAnswers = Boolean(generateAnswersCheckbox?.checked && !generateAnswersCheckbox.disabled);
 
             // Handle Word (.docx) branch
             if (window.currentDocxFile) {
@@ -5146,6 +5186,7 @@
                 pdfFormData.append('client_request_id', creation.requestId);
                 pdfFormData.append('paper_title', title);
                 pdfFormData.append('generate_answers', generateAnswers ? "true" : "false");
+                pdfFormData.append('pdf_answer_screenshots', document.getElementById('importAnswerScreenshots')?.checked ? 'true' : 'false');
                 if (isImagePaper) {
                     for (const {file} of imagePaperPages) pdfFormData.append('files', file);
                 } else {
@@ -5692,6 +5733,11 @@
                             }
                         }
                         appendSourceIntegrityLog(task.diagnostics);
+                        const pendingScreenshots = parsedQuestionsData.filter(q =>
+                            q.document_import_answer_screenshot_pending && !q.answer_markdown).length;
+                        if (pendingScreenshots) {
+                            appendImportLog(`有 ${pendingScreenshots} 道题的解析截图待补，可用题卡上的「答案截图」手动框选。`, 'warning');
+                        }
                         
                         renderParsedQuestionsList(parsedQuestionsData, {diagnostics: task.diagnostics,
                             partial: task.partial === true, saveDraft: !workingCopyRestore});
@@ -7019,10 +7065,14 @@
                             <div class="space-y-1">
                                 <div class="flex items-center justify-between gap-2"><label class="text-[9px] font-bold text-slate-500 tracking-wider">题干编辑</label>${window.pdfPageImages?.length ? `<button type="button" onclick="openPdfCropModalForQuestion(${index}, {targetField:'content'})" class="text-[10px] font-semibold text-amber-700">题干截图</button>` : ''}</div>
                                 <textarea class="card-content-textarea glass-input w-full h-24 p-2.5 rounded-lg font-mono text-[10px] resize-none custom-scrollbar"></textarea>
+                                <div class="card-stem-image-reselect flex-wrap gap-1.5" role="group" aria-label="重新选取题干图片" hidden></div>
                             </div>
                             <div class="space-y-1">
                                 <div class="flex items-center justify-between gap-2"><label class="text-[9px] font-bold text-slate-500 tracking-wider">答案与解析编辑</label>${window.pdfPageImages?.length ? `<button type="button" onclick="openPdfCropModalForQuestion(${index}, {targetField:'answer_markdown'})" class="text-[10px] font-semibold text-amber-700">答案截图</button>` : ''}</div>
                                 <textarea class="card-answer-textarea glass-input w-full h-24 p-2.5 rounded-lg font-mono text-[10px] resize-none custom-scrollbar"></textarea>
+                                ${q.document_import_answer_screenshot ? '<p class="text-[10px] text-slate-500">已采用原卷答案与解析截图，请核对裁剪范围。</p>' : ''}
+                                ${q.document_import_answer_screenshot_pending ? '<p class="card-answer-screenshot-pending text-[10px] text-amber-700">解析截图待补，可点「答案截图」手动框选。</p>' : ''}
+                                ${q.document_import_answer_screenshot_pending && q.document_import_answer_transcription ? '<details class="text-[10px] text-slate-500"><summary class="cursor-pointer">查看识别文字</summary><p class="card-answer-transcription mt-1 whitespace-pre-wrap break-words"></p></details>' : ''}
                             </div>
                         </div>
 
@@ -7063,6 +7113,8 @@
                 card.querySelector('.card-source').value = window.MathBankSafe.sanitizePlainText(q.source || '');
                 card.querySelector('.card-content-textarea').value = String(q.content || '');
                 card.querySelector('.card-answer-textarea').value = String(q.answer_markdown || '');
+                const answerTranscription = card.querySelector('.card-answer-transcription');
+                if (answerTranscription) answerTranscription.textContent = q.document_import_answer_transcription;
 
                 container.appendChild(card);
                 renderParsedSourceReview(card, q, index);
@@ -7089,6 +7141,8 @@
                 // Set up preview
                 const textInput = card.querySelector('.card-content-textarea');
                 const ansInput = card.querySelector('.card-answer-textarea');
+                const pendingScreenshot = card.querySelector('.card-answer-screenshot-pending');
+                if (pendingScreenshot) pendingScreenshot.hidden = Boolean(ansInput.value.trim());
                 if (!window.pdfCropLastTargets) window.pdfCropLastTargets = new WeakMap();
                 [[textInput, 'content'], [ansInput, 'answer_markdown']].forEach(([input, field]) => {
                     const rememberPosition = () => window.pdfCropLastTargets.set(q, {field, value: input.value,
@@ -7108,6 +7162,7 @@
                     debouncedPreview();
                 });
                 ansInput.addEventListener('input', () => {
+                    if (pendingScreenshot) pendingScreenshot.hidden = Boolean(ansInput.value.trim());
                     updateParsedSavedState(index);
                     invalidateParsedSourceReview(index);
                     invalidateParsedDuplicateCheck(index);

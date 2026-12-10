@@ -170,6 +170,9 @@ const cart = [1,9,2,3,10,4].map(id => ({id}));
 assert.equal(getPaperDragTargetPosition(cart, questionsMap, 'custom_long', 1, 9, true), null);
 assert.equal(getPaperDragTargetPosition(cart, questionsMap, 'custom_long', 1, 1, true), null);
 assert.equal(getPaperDragTargetPosition(cart, questionsMap, 'custom_long', 1, 99, true), null);
+const mixed = getPaperDragTargetPosition(cart, questionsMap, '__quiz_all__', 1, 10, true);
+assert.deepEqual(reorderItemsWithinType(cart, '__quiz_all__', mixed.fromIndex, mixed.toIndex).map(item => item.id),
+                 [9,2,3,10,1,4]);
 """)
 
 

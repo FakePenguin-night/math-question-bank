@@ -172,6 +172,33 @@ def _import_current_question(browser):
     })()""")
 
 
+def test_explicit_stem_image_actions_select_one_occurrence(browser):
+    content = f"读图。\n\n![图一]({OLD})\n\n![图二]({OLD})"
+    answer = f"答案含另一幅图。\n\n![答案图]({OTHER})"
+    _prepare(browser, content, answer, [OLD, OTHER])
+    try:
+        actions = "#parsed-card-0 .card-stem-image-reselect button"
+        assert browser.evaluate(f"[...document.querySelectorAll('{actions}')].map(button=>button.textContent.trim())") == [
+            "重新选取第 1 张图", "重新选取第 2 张图",
+        ]
+        replacement = _open_replacement(browser, actions + ":nth-child(2)", keyboard="Enter")
+        assert replacement["field"] == "content" and replacement["start"] > content.index("![图二]")
+        _draw_and_submit(browser)
+        browser.command("wait", "--fn", "parsedQuestionsData[0].content.includes('replacement-new.png')")
+        state = _state(browser)
+        assert state["content"] == content.replace(f"![图二]({OLD})", f"![图二]({NEW})")
+        assert state["answer"] == answer and len(state["requests"]) == 1
+        assert browser.evaluate(r"""(()=>{
+          const card=document.getElementById('parsed-card-0');
+          window.pdfPageImages=[];
+          renderParsedCardPreview(card,parsedQuestionsData[0].content,parsedQuestionsData[0].answer_markdown);
+          const group=card.querySelector('.card-stem-image-reselect');
+          return group.hidden && !group.children.length && getComputedStyle(group).display==='none';
+        })()""")
+    finally:
+        _cleanup(browser)
+
+
 @pytest.mark.parametrize("width,height", [(1600, 1100), (390, 844)])
 def test_clicked_occurrence_stays_in_its_choice_and_answer_table(browser, width, height):
     EVIDENCE.mkdir(parents=True, exist_ok=True)

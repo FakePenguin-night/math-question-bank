@@ -1,8 +1,12 @@
 from pathlib import Path
+import shutil
+
+import pymupdf
+import pytest
 
 from mathbank.database import Question
 from mathbank.export_preflight import preflight_paper_export
-from mathbank.paper_helper import PRACTICE_BIRD_FILENAME, build_latex_document
+from mathbank.paper_helper import PRACTICE_BIRD_FILENAME, build_latex_document, compile_tex_to_pdf
 from mathbank.paper_layout import SHANGHAI_SCORES, SHANGHAI_TEMPLATE
 
 
@@ -35,6 +39,28 @@ def test_practice_tex_has_supplied_logo_order_and_writing_space(tmp_path):
     _, assets = preflight_paper_export(items, {"practice": tex}, target="pdf",
         uploads_dir=tmp_path, directory=tmp_path, template_assets={PRACTICE_BIRD_FILENAME: image})
     assert assets == [str(image)]
+
+
+@pytest.mark.skipif(shutil.which("xelatex") is None, reason="XeLaTeX is not installed")
+def test_practice_pdf_header_spans_body_and_bird_keeps_first_page_position():
+    items = [_item(number, "detailed_answer", 5) for number in range(1, 8)]
+    tex = build_latex_document("数学作业练习", "", "practice", items)
+    image = Path(__file__).resolve().parents[1] / "static" / PRACTICE_BIRD_FILENAME
+    pdf, log = compile_tex_to_pdf(tex, [str(image)])
+    assert pdf, log
+
+    margin = 15 * 72 / 25.4
+    with pymupdf.open(stream=pdf, filetype="pdf") as document:
+        assert len(document) >= 2
+        first_bird, = document[0].get_image_info()
+        for page in document:
+            bird, = page.get_image_info()
+            assert bird["bbox"] == pytest.approx(first_bird["bbox"], abs=0.2)
+            assert bird["bbox"][0] == pytest.approx(margin, abs=0.2)
+            rule, = [drawing["rect"] for drawing in page.get_drawings()
+                     if bird["bbox"][3] < drawing["rect"].y0 < 27 * 72 / 25.4
+                     and drawing["rect"].width > page.rect.width / 2]
+            assert (rule.x0, rule.x1) == pytest.approx((margin, page.rect.width - margin), abs=0.2)
 
 
 def test_pdf_export_defaults_to_shanghai_and_honors_explicit_old_template(client, db_session, monkeypatch):

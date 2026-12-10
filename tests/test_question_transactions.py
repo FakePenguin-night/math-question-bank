@@ -524,6 +524,54 @@ def test_question_delete_cascades_paper_link_and_recalculates_total(
     assert db_session.get(Paper, paper_id).total_score == 7
 
 
+def test_batch_delete_updates_papers_and_protects_assets_and_missing_selection(client, db_session, monkeypatch):
+    import main
+
+    image = Path(main.UPLOAD_DIR) / "batch-delete-shared.png"
+    _write_png(image)
+    image_url = f"/{main.UPLOAD_DIR_REL}/{image.name}"
+    questions = [Question(content=f"批量测试 {index}", question_type="single_choice") for index in range(3)]
+    for question in questions:
+        question.image_paths = [image_url]
+    paper = Paper(title="批量删除测试卷", total_score=14)
+    second_paper = Paper(title="会清空的试卷", total_score=5)
+    db_session.add_all([*questions, paper, second_paper])
+    db_session.flush()
+    first, second, kept = [question.id for question in questions]
+    paper_id, second_paper_id = paper.id, second_paper.id
+    db_session.add_all(PaperQuestion(paper_id=paper_id, question_id=qid, order_index=position, score=score)
+                       for position, (qid, score) in enumerate(zip((first, second, kept), (2, 5, 7)), 1))
+    db_session.add(PaperQuestion(paper_id=second_paper_id, question_id=second, order_index=1, score=5))
+    db_session.commit()
+    jobs = []
+    monkeypatch.setattr(main, "schedule_database_export", lambda *_args, **kwargs: jobs.append(kwargs["operation"]))
+
+    def remove(ids):
+        return client.post("/api/questions/batch-delete", json={"question_ids": ids}, headers=_headers())
+
+    try:
+        invalid = remove([first, first])
+        assert invalid.status_code == 400
+        missing = remove([first, -1 + 2**63])
+        assert missing.status_code == 404 and missing.json()["missing_ids"] == [2**63 - 1]
+        with monkeypatch.context() as fail:
+            fail.setattr(db_session, "commit", lambda: (_ for _ in ()).throw(RuntimeError("commit failed")))
+            assert remove([first, second]).status_code == 400
+        assert db_session.get(Question, first) is not None and db_session.get(Question, second) is not None
+        assert image.is_file() and not jobs
+
+        response = remove([first, second])
+        assert response.status_code == 200 and response.json()["deleted_ids"] == [first, second]
+        db_session.expire_all()
+        assert db_session.get(Question, first) is None and db_session.get(Question, second) is None
+        assert db_session.get(Question, kept) is not None and image.is_file()
+        assert db_session.get(Paper, paper_id).total_score == 7
+        assert db_session.get(Paper, second_paper_id).total_score == 0
+        assert jobs == ["delete_question"]
+    finally:
+        image.unlink(missing_ok=True)
+
+
 def test_metadata_file_and_cache_are_restored_when_db_commit_fails(
     client, db_session, monkeypatch, tmp_path
 ):
