@@ -1,6 +1,7 @@
 """Pure helpers for question form detection and paper type grouping."""
 
 import re
+from mathbank.paper_layout import SHANGHAI_SCORES, SHANGHAI_TEMPLATE
 
 
 PAPER_TYPE_ORDER = ("single_choice", "multi_choice", "fill_in_blank", "detailed_answer")
@@ -17,6 +18,8 @@ def paper_type_order(present_types, paper_type: str, question_types=None, sectio
     order = list(PAPER_TYPE_ORDER)
     if paper_type == "exam_19":
         return order
+    if paper_type == SHANGHAI_TEMPLATE:
+        return [*SHANGHAI_SCORES, *(kind for kind in dict.fromkeys(present_types) if kind not in SHANGHAI_SCORES)]
     present = list(dict.fromkeys(present_types))
     for item in question_types or []:
         value = item.get("value") if isinstance(item, dict) else None

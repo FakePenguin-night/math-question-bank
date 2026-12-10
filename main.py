@@ -80,7 +80,7 @@ from mathbank.question_reads import find_association_candidates, question_summar
 from mathbank.question_queries import QuestionReadSnapshot, page_questions
 from mathbank.agent_api import create_agent_router
 from mathbank.paper_api import PaperExportValidationError, create_paper_router, prepare_paper_export_questions
-from mathbank.paper_layout import paper_layout_head
+from mathbank.paper_layout import SHANGHAI_COUNTS, SHANGHAI_TEMPLATE, paper_layout_head
 from mathbank.knowledge_points import (
     apply_knowledge_point_filters,
     create_local_point,
@@ -122,6 +122,7 @@ from mathbank.question_duplicate_service import (
 )
 from mathbank.export_preflight import ExportPreflightError, preflight_paper_export, read_export_preflight
 from mathbank.paper_helper import build_latex_document, build_answer_sheet_latex, compile_tex_to_pdf, create_tex_zip_package, create_full_bundle_zip_package, collect_referenced_images, build_restricted_tex_environment
+from mathbank.paper_helper import PRACTICE_BIRD_FILENAME
 from mathbank.word_export_helper import build_word_document, create_word_bundle_zip
 from mathbank.runtime_components import (
     PANDOC_INSTALL_MANAGER,
@@ -6140,6 +6141,16 @@ def ai_select_paper(payload: dict, db: Session = Depends(get_db)):
             db, "none" if reference_mode == "none" else payload.get("reference_key"))
         warnings = list(reference["warnings"])
         counts = request["type_counts"] or None
+        if request["use_shanghai_template"]:
+            current = dict(db.query(Question.question_type, func.count())
+                           .filter(Question.id.in_(request["excluded_ids"]))
+                           .group_by(Question.question_type))
+            counts = {kind: amount - current.get(kind, 0) for kind, amount in SHANGHAI_COUNTS.items()
+                      if amount > current.get(kind, 0)}
+            if not counts:
+                return {"status": "success", "data": [], "warnings": ["上海卷的三个题型均已达到模板题量。"],
+                        "selection_summary": {"requested": 0, "selected": 0, "shortfall": 0}}
+            request["limit"] = sum(counts.values())
         # A full-paper request may adopt an observed complete blueprint. A
         # scoped exercise never inherits whole-paper proportions automatically.
         if (not counts and not request["question_type"] and not request["question_types"]
@@ -8613,6 +8624,13 @@ def _prepare_paper_export_questions(questions_input, db: Session) -> list[dict]:
     return prepare_paper_export_questions(questions_input, db, get_active_version_code)
 
 
+def _paper_export_template(payload: dict) -> str:
+    template = payload.get("paper_type") or SHANGHAI_TEMPLATE
+    if template not in (SHANGHAI_TEMPLATE, "exam_19", "exam", "quiz"):
+        raise PaperExportValidationError("不支持的试卷模板。")
+    return template
+
+
 @app.get("/api/paper/export/preflight/{report_id}")
 def get_paper_export_preflight(report_id: str):
     """Read the bounded local audit snapshot associated with one export."""
@@ -8626,9 +8644,10 @@ def get_paper_export_preflight(report_id: str):
 def export_paper_tex(payload: dict, db: Session = Depends(get_db)):
     """导出 LaTeX 源码 ZIP 压缩包"""
     try:
-        title = payload.get("title", "2026年高中数学模拟考试试卷")
+        paper_type = _paper_export_template(payload)
+        default_title = "上海高中数学模拟试卷" if paper_type == SHANGHAI_TEMPLATE else "2026年高中数学模拟考试试卷"
+        title = payload.get("title", default_title)
         subtitle = payload.get("subtitle", "")
-        paper_type = payload.get("paper_type", "exam")
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         questions_input = payload.get("questions", [])
@@ -8665,9 +8684,10 @@ def export_paper_tex(payload: dict, db: Session = Depends(get_db)):
 def export_paper_bundle(payload: dict, db: Session = Depends(get_db)):
     """一键导出合并全套 Zip 压缩包（包含 LaTeX 源码、相关插图以及已编译好的 PDF）"""
     try:
-        title = payload.get("title", "2026年高中数学模拟考试试卷")
+        paper_type = _paper_export_template(payload)
+        default_title = "上海高中数学模拟试卷" if paper_type == SHANGHAI_TEMPLATE else "2026年高中数学模拟考试试卷"
+        title = payload.get("title", default_title)
         subtitle = payload.get("subtitle", "")
-        paper_type = payload.get("paper_type", "exam")
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         questions_input = payload.get("questions", [])
@@ -8781,10 +8801,11 @@ def explain_latex_compile_error(log_text: str, tex_content: str) -> dict:
 def export_paper_pdf(payload: dict, db: Session = Depends(get_db)):
     """在线静默编译生成高清 PDF"""
     try:
-        title = payload.get("title", "2026年高中数学模拟考试试卷")
+        paper_type = _paper_export_template(payload)
+        default_title = "上海高中数学模拟试卷" if paper_type == SHANGHAI_TEMPLATE else "2026年高中数学模拟考试试卷"
+        title = payload.get("title", default_title)
         subtitle = payload.get("subtitle", "")
-        paper_type = payload.get("paper_type", "exam_19")
-        target = payload.get("target", "paper")  # "paper" or "sheet"
+        target = payload.get("target", "paper")
         include_answers = payload.get("include_answers", False)
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
@@ -8794,22 +8815,29 @@ def export_paper_pdf(payload: dict, db: Session = Depends(get_db)):
         if target == "sheet":
             tex_content = build_answer_sheet_latex(title, subtitle, questions_data)
         else:
+            if target == "practice":
+                paper_type = "practice"
+                include_answers = False
             tex_content = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=include_answers, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
 
+        document_key = {"sheet": "answer_sheet", "practice": "practice"}.get(target, "paper")
         preflight, image_paths = preflight_paper_export(questions_data,
-            {"answer_sheet" if target == "sheet" else "paper": tex_content},
-            target="pdf", uploads_dir=UPLOAD_DIR, upload_url_prefix=UPLOAD_DIR_REL)
+            {document_key: tex_content}, target="pdf", uploads_dir=UPLOAD_DIR, upload_url_prefix=UPLOAD_DIR_REL,
+            **({"template_assets": {PRACTICE_BIRD_FILENAME: STATIC_DIR / PRACTICE_BIRD_FILENAME}}
+               if target == "practice" else {}))
         pdf_bytes, log_or_err = compile_tex_to_pdf(tex_content, image_paths)
         
         if pdf_bytes:
-            filename = f"sheet_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf" if target == "sheet" else f"paper_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+            prefix = target if target in {"sheet", "practice"} else "paper"
+            filename = f"{prefix}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
             return Response(content=pdf_bytes, media_type="application/pdf", headers={
                 "X-Export-Preflight-ID": preflight["id"],
                 "Content-Disposition": f'inline; filename="{filename}"'
             })
         else:
             diagnostic = explain_latex_compile_error(log_or_err, tex_content)
-            diagnostic["document"] = "答题卡" if target == "sheet" else ("参考答案与解析" if include_answers else "试卷正文")
+            diagnostic["document"] = {"sheet": "答题卡", "practice": "练习作业"}.get(
+                target, "参考答案与解析" if include_answers else "试卷正文")
             return JSONResponse(
                 content={
                     "status": "error",
@@ -8862,9 +8890,10 @@ def get_pandoc_install_status(task_id: str):
 def export_paper_word(payload: dict, db: Session = Depends(get_db)):
     """导出包含试卷正文与含答案解析两个 Word 文件的 ZIP 压缩包。"""
     try:
-        title = payload.get("title", "2026年高中数学模拟考试试卷")
+        paper_type = _paper_export_template(payload)
+        default_title = "上海高中数学模拟试卷" if paper_type == SHANGHAI_TEMPLATE else "2026年高中数学模拟考试试卷"
+        title = payload.get("title", default_title)
         subtitle = payload.get("subtitle", "")
-        paper_type = payload.get("paper_type", "exam")
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         questions_input = payload.get("questions", [])

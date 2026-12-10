@@ -1306,7 +1306,7 @@
                             <i class="fa-solid fa-rotate" aria-hidden="true"></i><span>刷新记录</span>
                         </button>
                         <label for="savedPaperSearch"><span class="sr-only">搜索试卷</span><input id="savedPaperSearch" type="search" placeholder="输入试卷标题或备注" oninput="filterSavedPapers()" class="glass-input"></label>
-                        <label for="savedPaperType"><span class="sr-only">类型</span><select id="savedPaperType" onchange="filterSavedPapers()" class="glass-select"><option value="">全部类型</option><option value="exam">常规试卷</option><option value="quiz">日常小练</option><option value="exam_19">19题高考卷</option></select></label>
+                        <label for="savedPaperType"><span class="sr-only">类型</span><select id="savedPaperType" onchange="filterSavedPapers()" class="glass-select"><option value="">全部类型</option><option value="exam">常规试卷</option><option value="quiz">日常小练</option><option value="exam_shanghai">上海高中数学卷</option><option value="exam_19">19题高考卷</option></select></label>
                         <label for="savedPaperSort"><span class="sr-only">排序</span><select id="savedPaperSort" onchange="filterSavedPapers()" class="glass-select"><option value="newest">最近保存</option><option value="oldest">最早保存</option><option value="title">按标题</option></select></label>
                         <span id="savedPaperResultCount" role="status" aria-live="polite"></span>
                     </div>
@@ -2696,12 +2696,14 @@
                     </div>
 
                     <!-- Lower action bar -->
+                    <div id="pdfCropParts" class="px-4 py-2 bg-slate-950 text-slate-200 text-xs" hidden aria-live="polite"></div>
                     <div id="pdfCropActionBar" class="p-4 bg-slate-950 border-t border-slate-800 flex justify-between items-center shrink-0">
                         <div id="pdfCropHint" class="text-[10px] text-slate-400 flex items-center space-x-1.5">
                             <i class="fa-solid fa-circle-info text-brand-500"></i>
                             <span>提示：在上方 PDF 页面图上按住鼠标左键并拖拽，即可框选题目中的几何插图区域。</span>
                         </div>
                         <div class="flex items-center space-x-3">
+                            <button id="pdfCropAddPartBtn" type="button" onclick="submitPdfCropCoordinates(true)" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold border border-slate-700">添加截图，继续下一页</button>
                             <button id="pdfCropClearBtn" onclick="clearPdfCropSelection()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs border border-slate-700 shadow-sm transition-all active:scale-95 disabled:opacity-40 disabled:pointer-events-none" disabled>
                                 <span>清除框选</span>
                             </button>

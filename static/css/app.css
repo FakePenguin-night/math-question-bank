@@ -954,6 +954,13 @@ html.init-ws-paper #appNavPaper {
     font-size: var(--paper-subtitle-size, 14px);
     line-height: var(--paper-subtitle-leading, 21.3333px);
 }
+.a4-paper-sheet .shanghai-paper-title {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+.a4-paper-sheet .shanghai-paper-title .canvas-meta-title { font-weight: 700; }
+.a4-paper-sheet .shanghai-paper-title .canvas-meta-subtitle { margin-top: 6px; }
 .a4-paper-sheet .paper-page-footer { bottom: 56px; letter-spacing: normal; }
 
 .a4-paper-sheet.a4-paper-sheet--expanded,

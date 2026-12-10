@@ -10,7 +10,11 @@ from .content_sources import (
 )
 from .export_preflight import assert_tex_image_files
 from .fillin import normalize_fillin_math_wrappers
-from .paper_layout import PAPER_TYPOGRAPHY_BP, SOLUTION_LINE_BP, item_solution_space_cm, solution_space_line_count
+from .paper_layout import (
+    PAPER_TYPOGRAPHY_BP, SHANGHAI_SCORES, SHANGHAI_TEMPLATE, SOLUTION_LINE_BP,
+    item_solution_space_cm, shanghai_section_details, solution_space_line_count,
+)
+
 from .content_locks import _reference_literal_ranges
 from .question_assets import image_reference_spans, markdown_literal_ranges
 from .math_markdown import _replace_delimited_math, _replace_latex_environments
@@ -164,6 +168,7 @@ TYPE_LABELS = {
     "detailed_answer": "解答题"
 }
 
+PRACTICE_BIRD_FILENAME = "mathbank-practice-bird.jpg"
 TYPE_ORDER = PAPER_TYPE_ORDER
 
 def clean_choice_stem_parentheses(text: str) -> str:
@@ -914,7 +919,14 @@ def build_latex_document(
     Generate LaTeX source code based on exam-zh document class matching 试卷类模板.tex.
     questions_data: list of dicts with keys 'question' (Question dict) and 'score' (int).
     """
-    paper_title = title.strip() or "2025 年普通高等学校招生全国统一考试(模拟卷)"
+    is_practice = paper_type == "practice"
+    is_shanghai = paper_type == SHANGHAI_TEMPLATE
+    paper_title = title.strip() or ("数学练习" if is_practice else "2025 年普通高等学校招生全国统一考试(模拟卷)")
+    if is_practice:
+        include_answers = False
+    if is_practice or is_shanghai:
+        header_title = _escape_paper_type_label(paper_title[:30] + ("…" if len(paper_title) > 30 else ""))
+        paper_title = _escape_paper_type_label(paper_title)
     sub_title = subtitle.strip()
     
     total_q_count = len(questions_data)
@@ -1069,17 +1081,33 @@ def build_latex_document(
     lines.append(r"    \draw plot (\x,{-sqrt(16/(\x+2)^2 - (\x-2)^2)});")
     lines.append(r"    }")
     lines.append(r"}")
+    if is_practice:
+        lines.extend([
+            r"\fancypagestyle{mathbankpractice}{",
+            r"  \fancyhf{}",
+            rf"  \fancyhead[L]{{\includegraphics[height=11mm]{{{PRACTICE_BIRD_FILENAME}}}}}",
+            rf"  \fancyhead[R]{{\small {header_title}}}",
+            r"  \fancyfoot[L]{\small 第 \thepage\ 页}",
+            r"  \renewcommand{\headrulewidth}{.4pt}",
+            r"}",
+        ])
     lines.append(r"\everymath{\displaystyle}")
     lines.append("")
     lines.append(f"\\title{{{paper_title}}}")
-    lines.append(r"\subject[2.3em]{数学}")
+    if not (is_practice or is_shanghai):
+        lines.append(r"\subject[2.3em]{数学}")
     lines.append("")
     lines.append(r"\begin{document}")
     lines.append(r"\raggedbottom")
     lines.append(_paper_font_size("body"))
     lines.append("")
     
-    is_exam_style = (paper_type == "exam" or paper_type == "exam_19")
+    is_exam_style = paper_type in {"exam", "exam_19"}
+    if is_practice:
+        lines.extend([
+            r"\newgeometry{left=15mm,right=15mm,top=27mm,bottom=17mm,headheight=34pt,headsep=6pt,footskip=23pt}",
+            r"\pagestyle{mathbankpractice}\thispagestyle{mathbankpractice}",
+        ])
     if is_exam_style:
         if show_secret:
             lines.append(r"\secret")
@@ -1087,9 +1115,15 @@ def build_latex_document(
             lines.append(r"% \secret")
         lines.append("")
     
-    lines.append(r"\maketitle")
+    if is_practice or is_shanghai:
+        lines.append(rf"{{\centering\rmfamily\bfseries{_paper_font_size('title')} {paper_title}\par}}")
+        lines.append(r"\medskip")
+    else:
+        lines.append(r"\maketitle")
     
     if sub_title:
+        if is_practice or is_shanghai:
+            sub_title = _escape_paper_type_label(sub_title)
         tex_sub_title = re.sub(r' {2,}', lambda m: r'\ ' * len(m.group(0)), sub_title)
         lines.append(rf"{{\centering\rmfamily\mdseries{_paper_font_size('subtitle')} {tex_sub_title}\par}}")
         
@@ -1112,6 +1146,18 @@ def build_latex_document(
             lines.append(r"% \end{notice}")
         lines.append("")
 
+    if is_shanghai:
+        lines.append(rf"\begin{{center}}（完卷时间：120 分钟\qquad 满分：{total_score_sum} 分）\end{{center}}")
+        if show_notice:
+            lines.extend([
+                r"\noindent\textbf{考生注意：}",
+                r"\begin{enumerate}",
+                r"\item 解答须写在答题纸的相应位置。",
+                r"\item 答卷前，请填写姓名和准考证号等信息。",
+                f"\\item 本试卷共 {total_q_count} 道试题。",
+                r"\end{enumerate}",
+            ])
+
     # Group questions by question_type
     grouped = {}
     for item in questions_data:
@@ -1123,10 +1169,9 @@ def build_latex_document(
         
     labels = custom_type_labels(question_types)
     question_number = 1
-    for q_type in paper_type_order(grouped, paper_type, question_types, section_order):
-        if q_type not in grouped or not grouped[q_type]:
-            continue
-        items = grouped[q_type]
+    ordered_types = paper_type_order(grouped, paper_type, question_types, section_order)
+    sections = [("", questions_data)] if is_practice else [(kind, grouped[kind]) for kind in ordered_types if grouped.get(kind)]
+    for q_type, items in sections:
         written_type = is_written_question_type(q_type)
         type_label = _escape_paper_type_label(labels.get(q_type, q_type))
         count = len(items)
@@ -1152,7 +1197,10 @@ def build_latex_document(
             elif q_type == "detailed_answer":
                 lines.append(r"\ExplSyntaxOn \int_gset:Nn \g__examzh_question_index_int {15} \ExplSyntaxOff")
 
-        if paper_type == "quiz":
+        if is_shanghai and q_type in SHANGHAI_SCORES:
+            label, details = shanghai_section_details(q_type, [item.get("score", 5) for item in items], question_number)
+            section_header = label + details
+        elif paper_type == "quiz":
             if q_type == "single_choice":
                 section_header = "单选题"
             elif q_type == "multi_choice":
@@ -1171,11 +1219,16 @@ def build_latex_document(
             else:
                 section_header = f"{'解答题' if q_type == 'detailed_answer' else type_label}：本题共 {count} 小题，共 {sec_score} 分。解答应写出文字说明、证明过程或演算步骤。"
             
-        lines.append(f"\\section{{\n  {section_header}\n}}")
-        lines.append("")
-        
+        if not is_practice:
+            lines.append(f"\\section{{\n  {section_header}\n}}")
+            lines.append("")
+
         for item in items:
             q = item.get("question", {})
+            if is_practice:
+                q_type = q.get("question_type", "single_choice")
+                written_type = is_written_question_type(q_type)
+                lines.append(r"\mathbankneedspace{48mm}")
             raw_content = q.get("content", "")
             q_score = item.get("score", 5)
             content_tikz_assets = q.get("content_tikz_assets", [])
@@ -1235,7 +1288,7 @@ def build_latex_document(
                 ),
             )
             env_name = "problem" if written_type else "question"
-            points_arg = f"[points = {q_score}]" if written_type else ""
+            points_arg = f"[points = {q_score}]" if written_type and not is_practice else ""
 
             default_fig_align = "bottom_right" if paper_type == "quiz" else "right"
             fig_align = q.get("figure_align")
@@ -1392,7 +1445,7 @@ def build_latex_document(
                 lines.append(r"\mathbankendquestionbody")
 
             # Inject solution space for detailed_answer questions on papers
-            if written_type and not include_answers:
+            if written_type and not include_answers and not is_practice:
                 space_val = item_solution_space_cm(item, q)
                 space_lines = solution_space_line_count(item)
                 if space_lines:
@@ -1424,6 +1477,8 @@ def build_latex_document(
             if question_id is not None:
                 lines.append(rf"\typeout{{MathBank-Question-Finish: {question_id}}}")
             lines.append("% MathBank-Question-End")
+            if is_practice and question_number < total_q_count:
+                lines.append(r"\par\addvspace{6cm}")
             question_number += 1
             lines.append("")
 

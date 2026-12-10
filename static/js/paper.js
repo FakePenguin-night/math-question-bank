@@ -10,6 +10,13 @@
     // Local Storage Keys
     const STORAGE_KEY_CART = 'mathbank_paper_cart';
     const STORAGE_KEY_META = 'mathbank_paper_meta';
+    const DEFAULT_PAPER_TEMPLATE = 'exam_shanghai';
+    const paperTemplateLabels = {
+        exam_shanghai: '上海高中数学卷（21 题）', exam_19: '19题高考卷（含答题卡）',
+        exam: '常规试卷', quiz: '日常小练',
+    };
+    const shanghaiScores = window.__shanghaiPaperScores || {};
+    const shanghaiCount = Object.values(shanghaiScores).reduce((total, scores) => total + scores.length, 0) || 21;
     const PAPER_STREAM_PAGE_SIZE = 15;
     const PAPER_QUESTION_CACHE_LIMIT = 120;
     const A4_PAGE = Object.freeze({ width: 794, height: 1123, margin: 96 });
@@ -19,11 +26,11 @@
     window.PaperStore = {
         cart: [], // Array of { id: number, score: number }
         meta: {
-            title: '2026年高中数学模拟考试试卷',
+            title: '上海高中数学模拟试卷',
             subtitle: '',
-            paper_type: 'exam_19',
+            paper_type: DEFAULT_PAPER_TEMPLATE,
             section_order: [],
-            solution_space_default: '7.0',
+            solution_space_default: '4.0',
             show_notice: true,
             show_secret: true
         },
@@ -51,7 +58,7 @@
         isFilterCollapsed: true,
         keywordRules: [],
         aiSelectionPrompt: '',
-        aiSelectionLimit: 5,
+        aiSelectionLimit: shanghaiCount,
         aiReferenceMode: 'recent_gaokao',
         aiReferenceKey: '',
         aiSelectionBusy: false,
@@ -119,6 +126,15 @@
     window.applyPaperPreviewZoom = applyPaperPreviewZoom;
 
     // Load State from LocalStorage
+    function normalizePaperTemplate(value) {
+        return Object.hasOwn(paperTemplateLabels, value) ? value : DEFAULT_PAPER_TEMPLATE;
+    }
+
+    function paperTemplateOptions(current) {
+        return Object.entries(paperTemplateLabels).map(([value, label]) =>
+            `<option value="${value}" ${value === current ? 'selected' : ''}>${label}</option>`).join('');
+    }
+
     function loadStateFromStorage() {
         try {
             const rawCart = localStorage.getItem(STORAGE_KEY_CART);
@@ -132,13 +148,36 @@
         try {
             const rawMeta = localStorage.getItem(STORAGE_KEY_META);
             if (rawMeta) {
-                window.PaperStore.meta = Object.assign({}, window.PaperStore.meta, JSON.parse(rawMeta));
+                const stored = JSON.parse(rawMeta) || {};
+                // Older drafts wrote the then-default template even when no template was selected.
+                if (stored.paper_type === 'exam_19' && !stored.template_chosen) {
+                    if (stored.title === '2026年高中数学模拟考试试卷') delete stored.title;
+                    stored.paper_type = DEFAULT_PAPER_TEMPLATE;
+                    delete stored.solution_space_default;
+                }
+                stored.paper_type = normalizePaperTemplate(stored.paper_type);
+                window.PaperStore.meta = Object.assign({}, window.PaperStore.meta, stored);
             }
         } catch (e) { }
+        window.PaperStore.aiSelectionLimit = window.PaperStore.meta.paper_type === 'exam_shanghai' ? shanghaiCount : 5;
 
     }
 
+    function syncShanghaiPaperScores() {
+        if (window.PaperStore.meta?.paper_type !== 'exam_shanghai') return;
+        const positions = new Map();
+        for (const item of window.PaperStore.cart) {
+            const kind = window.PaperStore.questionsMap[item.id]?.question_type;
+            if (!kind) continue;
+            const index = positions.get(kind) || 0;
+            positions.set(kind, index + 1);
+            const scores = shanghaiScores[kind];
+            if (item.template_score && scores) item.score = scores[Math.min(index, scores.length - 1)];
+        }
+    }
+
     function saveCartToStorage() {
+        syncShanghaiPaperScores();
         try {
             if (window.PaperStore.cart.length === 0) {
                 localStorage.removeItem(STORAGE_KEY_CART);
@@ -320,13 +359,17 @@
     window.addToCart = function (qid, score = null) {
         qid = parseInt(qid, 10);
         if (!window.isInCart(qid)) {
+            const useTemplateScore = score === null && window.PaperStore.meta.paper_type === 'exam_shanghai';
             const q = window.PaperStore.questionsMap[qid];
             if (!score && q) {
                 score = q.question_type === 'detailed_answer' ? 12 : 5;
             } else if (!score) {
                 score = 5;
             }
-            window.PaperStore.cart.push({ id: qid, score: parseInt(score, 10) || 5 });
+            window.PaperStore.cart.push({
+                id: qid, score: parseInt(score, 10) || 5,
+                ...(useTemplateScore ? {template_score: true} : {}),
+            });
             saveCartToStorage();
             const seqNum = (q && q.seq_num !== undefined) ? q.seq_num : qid;
             if (window.showToast) window.showToast(`已将题目 #${seqNum} 加入试卷`, 'success');
@@ -642,6 +685,7 @@
         const item = window.PaperStore.cart.find(it => it.id === qid);
         if (item) {
             item.score = newScore;
+            delete item.template_score;
             saveCartToStorage();
             window.renderPaperCanvas();
         }
@@ -1094,7 +1138,7 @@
                     <div class="workspace-filter-grid">
                         <label>主标题<input type="text" id="paperMetaTitle" value="${escapeHtml(meta.title)}" oninput="updatePaperMeta('title', this.value)" onchange="updatePaperMeta('title', this.value)" class="glass-input"></label>
                         <label>副标题 / 备注<input type="text" id="paperMetaSubtitle" value="${escapeHtml(meta.subtitle)}" oninput="updatePaperMeta('subtitle', this.value)" onchange="updatePaperMeta('subtitle', this.value)" class="glass-input"></label>
-                        <label>试卷模板<select id="paperMetaType" onchange="updatePaperMeta('paper_type', this.value)" class="glass-select"><option value="exam_19" ${meta.paper_type === 'exam_19' ? 'selected' : ''}>19题高考卷（含答题卡）</option><option value="exam" ${meta.paper_type === 'exam' ? 'selected' : ''}>常规试卷</option><option value="quiz" ${meta.paper_type === 'quiz' ? 'selected' : ''}>日常小练</option></select></label>
+                        <label>试卷模板<select id="paperMetaType" onchange="updatePaperMeta('paper_type', this.value)" class="glass-select">${paperTemplateOptions(meta.paper_type)}</select></label>
                     </div>
                 </section>
                 <section id="paperAiDetails" class="paper-configuration-panel paper-ai-details paper-control-section" aria-labelledby="togglePaperAiBtn" ${window.PaperStore.isAiExpanded ? '' : 'hidden'}>
@@ -1105,7 +1149,7 @@
                         <label class="paper-ai-reference-field">参考试卷<select id="paperAiReferenceKey" onchange="window.PaperStore.aiReferenceKey = this.value" class="glass-select" ${window.PaperStore.aiReferenceMode === 'none' ? 'disabled' : ''}><option value="">自动参考近年真题</option></select></label>
                     </div>
                     <div class="paper-ai-reference-status"><span id="paperAiReferenceStatus" role="status"></span><button type="button" id="paperAiReferenceRetryBtn" onclick="loadPaperReferenceExams(true)" class="glass-btn" hidden>重新加载参考卷</button></div>
-                    <p class="paper-ai-help">在当前筛选范围内新增题目，保留已选题，自动参考相关课标要求。可在要求中说明已学进度；真题用于参考考查方式与难度梯度。明确题数优先，否则使用新增题量。</p>
+                    <p class="paper-ai-help">${meta.paper_type === 'exam_shanghai' ? '上海卷默认补齐填空题 12 道、单项选择题 4 道、解答题 5 道。' : ''}在当前筛选范围内新增题目，保留已选题，自动参考相关课标要求。可在要求中说明已学进度；真题用于参考考查方式与难度梯度。明确题数优先，否则使用新增题量。</p>
                 </section>
             </div>`;
         const keywordInput = document.getElementById('paperFilterKeyword');
@@ -1247,9 +1291,13 @@
     }
 
     window.updatePaperMeta = function (key, value) {
+        const activeTemplateControl = key === 'paper_type' && ['paperMetaType', 'paperExportTemplate'].includes(document.activeElement?.id)
+            ? document.activeElement.id : '';
         window.PaperStore.meta[key] = value;
         if (key === 'paper_type') {
-            const newDefault = value === 'exam_19' ? '0.0' : '7.0';
+            window.PaperStore.meta.template_chosen = true;
+            const newDefault = value === 'exam_shanghai' ? '4.0' : value === 'exam_19' ? '0.0' : '7.0';
+            window.PaperStore.aiSelectionLimit = value === 'exam_shanghai' ? shanghaiCount : 5;
             window.PaperStore.meta.solution_space_default = newDefault;
             window.PaperStore.cart.forEach(item => {
                 item.solution_space = newDefault;
@@ -1268,6 +1316,7 @@
         } else {
             window.renderPaperCanvas();
         }
+        if (activeTemplateControl) document.getElementById(activeTemplateControl)?.focus({preventScroll: true});
     };
 
     // Reference metadata stays outside the paper body and is fetched only on demand.
@@ -1442,7 +1491,7 @@
             // Explicit counts and mixed type quotas in the prompt may override
             // the default count. Follow the validated server plan without truncating it.
             const plannedCount = Number(data.selection_summary && data.selection_summary.requested);
-            const effectiveLimit = Number.isInteger(plannedCount) && plannedCount >= 1 && plannedCount <= 30
+            const effectiveLimit = Number.isInteger(plannedCount) && plannedCount >= 0 && plannedCount <= 30
                 ? plannedCount : request.limit;
             let addedCount = 0;
             data.data.forEach(q => {
@@ -1451,7 +1500,10 @@
                 const suggestedScore = Number(q.suggested_score);
                 const score = Number.isFinite(suggestedScore) && suggestedScore > 0 && suggestedScore <= 1000
                     ? suggestedScore : q.question_type === 'detailed_answer' ? 12 : 5;
-                window.PaperStore.cart.push({ id: qid, score });
+                window.PaperStore.cart.push({
+                    id: qid, score,
+                    ...(request.paper_type === 'exam_shanghai' ? {template_score: true} : {}),
+                });
                 window.PaperStore.questionsMap[qid] = q;
                 addedCount++;
             });
@@ -2314,10 +2366,16 @@
                         <button type="button" onclick="window.clearCart()" ${cart.length ? '' : 'disabled'} class="glass-btn paper-clear-action" title="清空当前已选题目"><i class="fa-solid fa-trash-can" aria-hidden="true"></i><span>清空卷面</span></button>
                         <button type="button" onclick="savePaperToDb()" ${cart.length ? '' : 'disabled'} class="glass-btn-primary" title="保存当前试卷至本地数据库"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i><span>保存试卷</span></button>
                     </div>
+                    <label class="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                        <span>当前模板</span>
+                        <select id="paperExportTemplate" class="glass-select px-2 text-xs rounded-lg"
+                            onchange="updatePaperMeta('paper_type', this.value)">${paperTemplateOptions(meta.paper_type)}</select>
+                    </label>
                     <div class="paper-export-actions">
                         <button type="button" onclick="printPaperLayout()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="打印当前 A4 排版，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-print" aria-hidden="true"></i><span>按卷面打印</span></button>
                         <button type="button" onclick="printPaperLayout('answers')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="按卷面题号打印答案与解析，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>打印答案</span></button>
                         <button type="button" onclick="exportPaperPdf('paper')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="编译并打开试卷 PDF 预览"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>PDF 预览</span></button>
+                        <button type="button" onclick="exportPaperPdf('practice')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i><span>练习 PDF</span></button>
                         <button type="button" onclick="exportPaperWord()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="导出可编辑 Word 试卷正文"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>Word 导出</span></button>
                         <button type="button" onclick="exportPaperBundle()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="打包导出 LaTeX 源码、插图及编译好的 PDF"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>LaTeX 打包</span></button>
                     </div>
@@ -2585,10 +2643,11 @@
     }
 
     function renderA4Header(meta, totalCount, totalScore, totalPages) {
-        const isExamType = (meta.paper_type === 'exam' || meta.paper_type === 'exam_19');
+        const isShanghai = meta.paper_type === 'exam_shanghai';
+        const isExamType = isShanghai || meta.paper_type === 'exam' || meta.paper_type === 'exam_19';
         return `
             <!-- Top Secret Mark Bar -->
-            ${isExamType ? `
+            ${isExamType && !isShanghai ? `
                 ${meta.show_secret !== false ? `
                     <div class="group relative flex justify-between items-center mb-3 text-xs font-serif font-bold text-slate-800 pb-1 border border-transparent hover:border-amber-300 hover:bg-amber-50/40 px-2 py-0.5 rounded-lg transition-all duration-200 cursor-default">
                         <span>绝密★启用前</span>
@@ -2610,7 +2669,7 @@
             ` : ''}
 
             <!-- Exam Header Title & Subject -->
-            <div class="title-header-group text-center mb-3">
+            <div class="title-header-group text-center mb-3 ${isShanghai ? 'shanghai-paper-title' : ''}">
                 <h1 contenteditable="true"
                     oninput="updatePaperMeta('title', this.innerText)"
                     onblur="saveMetaToStorage()"
@@ -2618,7 +2677,7 @@
                     placeholder="+ 点击在此直接添加主标题"
                     class="canvas-meta-title font-bold tracking-normal text-slate-900 font-serif outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all cursor-text inline-block min-w-[200px]"
                     spellcheck="false">${(meta.title && meta.title.trim()) ? escapeHtml(meta.title) : ''}</h1>
-                <div class="paper-subject text-slate-900 font-serif select-none">数 学</div>
+                ${isShanghai ? '' : '<div class="paper-subject text-slate-900 font-serif select-none">数 学</div>'}
                 <div contenteditable="true"
                      oninput="updatePaperMeta('subtitle', this.innerText)"
                      onblur="saveMetaToStorage()"
@@ -2630,7 +2689,8 @@
 
             ${isExamType ? `
                 <div class="text-[12px] text-center font-serif text-slate-800 mb-4">
-                    本试卷共 <span data-paper-total-pages>${totalPages}</span> 页，${totalCount} 题。全卷满分 ${totalScore} 分。考试用时 120 分钟。
+                    ${isShanghai ? `（完卷时间：120 分钟　满分：${totalScore} 分）`
+                        : `本试卷共 <span data-paper-total-pages>${totalPages}</span> 页，${totalCount} 题。全卷满分 ${totalScore} 分。考试用时 120 分钟。`}
                 </div>
 
                 <!-- Standard LaTeX Notice Block with Interactive Toggle -->
@@ -2642,11 +2702,15 @@
                             <i class="fa-solid fa-eye-slash text-[9px]"></i>
                             <span>移除注意事项</span>
                         </button>
-                        <div class="font-bold mb-1 text-slate-900 text-[12px]">注意事项：</div>
+                        <div class="font-bold mb-1 text-slate-900 text-[12px]">${isShanghai ? '考生注意：' : '注意事项：'}</div>
                         <ol class="list-decimal list-inside space-y-0.5 text-slate-800 pl-4">
-                            <li>答卷前，考生务必将自己的姓名、考生号、考场号、座位号填写在答题卡上。</li>
+                            ${isShanghai ? `
+                                <li>解答须写在答题纸的相应位置。</li>
+                                <li>答卷前，请填写姓名和准考证号等信息。</li>
+                                <li>本试卷共 ${totalCount} 道试题。</li>
+                            ` : `<li>答卷前，考生务必将自己的姓名、考生号、考场号、座位号填写在答题卡上。</li>
                             <li>回答选择题时，选出每小题答案后，用铅笔把答题卡上对应题目的答案标号涂黑，如需改动，用橡皮擦干净后，再选涂其他答案标号。回答非选择题时，将答案写在答题卡上。写在本试卷上无效。</li>
-                            <li>考试结束后，将本试卷和答题卡一并交回。</li>
+                            <li>考试结束后，将本试卷和答题卡一并交回。</li>`}
                         </ol>
                     </div>
                 ` : `
@@ -3085,6 +3149,7 @@
         const secNums = ['一', '二', '三', '四', '五'];
         let secIdx = 0;
         const isExam19 = (meta.paper_type === 'exam_19');
+        const isShanghai = meta.paper_type === 'exam_shanghai';
 
         sections.forEach(({type: qType, items}, sectionIndex) => {
             const secNum = secNums[secIdx] || (secIdx + 1);
@@ -3098,7 +3163,22 @@
             const unitScore = normalizePaperScore(items[0]?.score);
 
             let secHeaderText = '';
-            if (meta.paper_type === 'quiz') {
+            if (isShanghai && Object.hasOwn(shanghaiScores, qType)) {
+                const label = qType === 'single_choice' ? '单项选择题' : typeLabel;
+                const runs = [];
+                if (!writtenType) {
+                    for (const item of items) {
+                        const score = normalizePaperScore(item.score);
+                        const previous = runs.at(-1);
+                        if (previous?.score === score) previous.end = item.questionNumber;
+                        else runs.push({score, start: item.questionNumber, end: item.questionNumber});
+                    }
+                }
+                const breakdown = runs.map(({score, start, end}) => `第 ${start === end ? start : start + '–' + end} 题每题 ${score} 分`).join('，');
+                const instructions = {fill_in_blank: '请在答题纸相应编号的空格内填写结果。',
+                    single_choice: '每题只有一个正确选项。', detailed_answer: '请写出必要的文字说明、证明过程或演算步骤。'};
+                secHeaderText = `${secNum}、${label}（本大题共 ${count} 题，满分 ${secScore} 分${breakdown ? '。其中' + breakdown : ''}）${instructions[qType]}`;
+            } else if (meta.paper_type === 'quiz') {
                 if (qType === 'single_choice') {
                     secHeaderText = `${secNum}、单选题`;
                 } else if (qType === 'multi_choice') {
@@ -3126,7 +3206,7 @@
                 html: `
                     <div class="paper-sec-block mb-3 flex items-start gap-3" data-qtype="${safeType}">
                         <h3 class="flex-1 min-w-0 font-bold font-serif mt-2 mb-2 text-slate-900">${secHeaderText}</h3>
-                        ${isExam19 ? '' : `
+                        ${isExam19 || isShanghai ? '' : `
                         <div class="paper-section-controls flex shrink-0 gap-1 print:hidden" aria-label="${typeLabel}大题排序">
                             <button type="button" data-section-move="up" onclick="window.movePaperSection(this.closest('[data-qtype]').dataset.qtype, 'up')" ${sectionIndex === 0 ? 'disabled' : ''}
                                 class="min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-sans text-slate-600 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-default" aria-label="上移${typeLabel}大题" title="上移整个大题">↑ 上移</button>
@@ -3151,7 +3231,7 @@
                 let isSolSpaceEmbedded = false;
 
                 if (writtenType) {
-                    const defaultFallback = meta.paper_type === 'exam_19' ? '0.0' : '7.0';
+                    const defaultFallback = meta.paper_type === 'exam_shanghai' ? '4.0' : meta.paper_type === 'exam_19' ? '0.0' : '7.0';
                     const defaultSpace = parseFloat(meta.solution_space_default !== undefined ? meta.solution_space_default : defaultFallback);
                     solSpaceCm = solutionLines === null
                         ? normalizePaperSolutionSpace(item.solution_space ?? defaultSpace)
@@ -3344,7 +3424,7 @@
 
     window.movePaperSection = function (qType, direction) {
         const store = window.PaperStore;
-        if (store.meta.paper_type === 'exam_19' || !['up', 'down'].includes(direction)) return;
+        if (['exam_19', 'exam_shanghai'].includes(store.meta.paper_type) || !['up', 'down'].includes(direction)) return;
         const present = store.cart.map(item => store.questionsMap[item.id])
             .filter(q => q && q.content && q.content.trim())
             .map(q => q.question_type || 'single_choice');
@@ -3961,7 +4041,7 @@
             return;
         }
 
-        const targetName = (target === 'sheet') ? '答题卡' : '试卷';
+        const targetName = target === 'practice' ? '练习作业' : target === 'sheet' ? '答题卡' : '试卷';
         const iconEmoji = (target === 'sheet') ? '📝' : '📄';
         const actionKey = `pdf:${target}`;
         if (!beginPaperAction(actionKey, `导出${targetName} PDF`)) return;
@@ -4667,6 +4747,7 @@
 
             const paperTypeMap = {
                 exam_19: '19题高考卷',
+                exam_shanghai: '上海高中数学卷',
                 exam: '常规试卷',
                 quiz: '日常小练',
                 handout: '讲义/教案'
@@ -4847,6 +4928,7 @@
                 }
 
                 const paperTypeMap = {
+                    exam_shanghai: { label: '上海高中数学卷', color: 'bg-indigo-50 text-indigo-600' },
                     'exam_19': { label: '19题高考卷', color: 'bg-indigo-50 text-indigo-600 border-indigo-200 dark:bg-indigo-950/40 dark:border-indigo-800 dark:text-indigo-300' },
                     'exam': { label: '常规试卷', color: 'bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300' },
                     'quiz': { label: '日常小练', color: 'bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300' },
@@ -4911,9 +4993,11 @@
                 // Update metadata
                 window.PaperStore.meta.title = paper.title || '未命名试卷';
                 window.PaperStore.meta.subtitle = paper.subtitle || '';
-                window.PaperStore.meta.paper_type = paper.paper_type || 'exam';
+                window.PaperStore.meta.paper_type = normalizePaperTemplate(paper.paper_type);
+                window.PaperStore.meta.template_chosen = true;
+                window.PaperStore.aiSelectionLimit = window.PaperStore.meta.paper_type === 'exam_shanghai' ? shanghaiCount : 5;
                 window.PaperStore.meta.solution_space_default = paper.solution_space_default
-                    ?? (paper.paper_type === 'exam_19' ? '0.0' : '7.0');
+                    ?? (paper.paper_type === 'exam_shanghai' ? '4.0' : paper.paper_type === 'exam_19' ? '0.0' : '7.0');
                 window.PaperStore.meta.section_order = normalizeSectionOrder(paper.section_order);
                 window.PaperStore.meta.show_notice = paper.show_notice !== false;
                 window.PaperStore.meta.show_secret = paper.show_secret !== false;
@@ -5006,7 +5090,7 @@
                     body: JSON.stringify({
                         title: paper.title,
                         subtitle: paper.subtitle,
-                        paper_type: paper.paper_type,
+                        paper_type: normalizePaperTemplate(paper.paper_type),
                         section_order: normalizeSectionOrder(paper.section_order),
                         show_notice: paper.show_notice !== false,
                         show_secret: paper.show_secret !== false,
@@ -5058,6 +5142,10 @@
     function getPaperTypeOrder(presentTypes, paperType, sectionOrder = []) {
         const order = ['single_choice', 'multi_choice', 'fill_in_blank', 'detailed_answer'];
         if (paperType === 'exam_19') return order;
+        if (paperType === 'exam_shanghai') {
+            const shanghaiOrder = ['fill_in_blank', 'single_choice', 'detailed_answer'];
+            return shanghaiOrder.concat(presentTypes.filter(type => !shanghaiOrder.includes(type)));
+        }
         const configured = window.systemMetadata && Array.isArray(window.systemMetadata.question_types)
             ? window.systemMetadata.question_types : [];
         configured.forEach(item => {

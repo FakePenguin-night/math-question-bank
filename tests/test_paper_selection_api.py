@@ -56,6 +56,30 @@ def test_keyword_and_existing_cart_remain_hard_constraints(client, db_session):
     assert fresh.usage_count == 0
 
 
+def test_shanghai_selection_fills_template_and_respects_existing_cart(client, db_session):
+    from collections import Counter
+    from mathbank.paper_layout import SHANGHAI_COUNTS, SHANGHAI_TEMPLATE
+
+    rows = [Question(question_type=kind, content=f"组卷题 {kind} {index}")
+            for kind, count in SHANGHAI_COUNTS.items() for index in range(count + 2)]
+    rows.append(Question(question_type="multi_choice", content="上海卷模板外多选"))
+    db_session.add_all(rows)
+    db_session.commit()
+    already_selected = rows[0]
+    response = select(client, prompt="组一套上海卷", paper_type=SHANGHAI_TEMPLATE, exclude_ids=[already_selected.id])
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    actual = Counter(row["question_type"] for row in payload["data"])
+    actual[already_selected.question_type] += 1
+    assert actual == SHANGHAI_COUNTS
+    assert payload["selection_summary"]["requested"] == 20
+    assert already_selected.id not in {row["id"] for row in payload["data"]}
+
+    response = select(client, prompt="选2道单选题", paper_type=SHANGHAI_TEMPLATE)
+    assert response.status_code == 200, response.text
+    assert Counter(row["question_type"] for row in response.json()["data"]) == {"single_choice": 2}
+
+
 def test_ai_and_manual_selection_share_keyword_rules(client, db_session, monkeypatch):
     valid = add(db_session, '函数专题 ![图示](/static/uploads/旧卷.png)', answer_markdown='换元', source=None)
     excluded = add(db_session, '函数专题', answer_markdown='换元', source='旧卷')

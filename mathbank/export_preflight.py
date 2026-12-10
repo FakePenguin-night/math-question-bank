@@ -169,7 +169,8 @@ def read_export_preflight(report_id: str, *, directory: Path | None = None) -> d
 
 
 def preflight_paper_export(questions_data: list, sources: dict[str, str], *, target: str,
-                           uploads_dir, upload_url_prefix="static/uploads", directory=None):
+                           uploads_dir, upload_url_prefix="static/uploads", directory=None,
+                           template_assets=None):
     """Persist a report and return (report, actual export files), or block.
 
     A missing preview PNG replaced by an editable TikZ source is intentionally
@@ -178,6 +179,7 @@ def preflight_paper_export(questions_data: list, sources: dict[str, str], *, tar
     """
     questions = {item["question"].get("id"): item["question"] for item in questions_data}
     owners = {}
+    template_assets = template_assets or {}
     for question_id, question in questions.items():
         embedded = set()
         for field in ("content", "answer_markdown"):
@@ -215,7 +217,9 @@ def preflight_paper_export(questions_data: list, sources: dict[str, str], *, tar
                 basename = Path(reference).name
                 resolution_error = exc
             candidates = owners.get(basename, [])
-            if marker_id in questions:
+            if marker_id is None and reference in template_assets:
+                candidates = [(None, "template", reference)]
+            elif marker_id in questions:
                 candidates = [owner for owner in candidates if owner[0] == marker_id] or [(marker_id, "generated_tex", basename)]
             if not candidates:
                 candidates = [(None, "generated_tex", basename)]
@@ -233,12 +237,16 @@ def preflight_paper_export(questions_data: list, sources: dict[str, str], *, tar
                     # use the existing verified retention recovery path.
                     original_match = _SAFE_TEX_IMAGE.fullmatch(original)
                     asset_reference = original_match.group(1) if original_match else original
-                    path = resolve_upload_asset(asset_reference, uploads_dir=uploads_dir,
-                                                url_prefix=upload_url_prefix, require_file=False)
-                    restored = not path.is_file()
-                    if restored:
+                    if question_id is None and marker_id is None and reference in template_assets:
+                        path = Path(template_assets[reference])
+                        restored = False
+                    else:
                         path = resolve_upload_asset(asset_reference, uploads_dir=uploads_dir,
-                                                    url_prefix=upload_url_prefix, require_file=True)
+                                                    url_prefix=upload_url_prefix, require_file=False)
+                        restored = not path.is_file()
+                        if restored:
+                            path = resolve_upload_asset(asset_reference, uploads_dir=uploads_dir,
+                                                        url_prefix=upload_url_prefix, require_file=True)
                     if not path.is_file():
                         raise FileNotFoundError("missing_file")
                     file_key = basename.casefold()

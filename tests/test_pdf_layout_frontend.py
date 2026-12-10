@@ -185,7 +185,7 @@ const clearPdfCropSelection = () => {};
         section("function updateImportSourceView(kind)", "function openImportModal()"),
         section("function selectedPdfStrategy()", "window.zoomPdfCropIn ="),
         section("function loadPdfCropPage(", "function setupPdfCropDrawListeners"),
-        section("function submitPdfCropCoordinates()", "function performOrphanedTempCropsCleanup"),
+        section("function renderPdfCropParts()", "function performOrphanedTempCropsCleanup"),
         section("window.currentImportSourceFormat = 'tex'", "function openImportModal()"),
         section("function runAIPaperParse()", "function renderImagesList()"),
     ])

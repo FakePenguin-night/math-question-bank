@@ -47,6 +47,7 @@ async function resolveCrop(path='/static/uploads/tmp/manual-answer.png'){
 
 
 @pytest.mark.parametrize("scenario", [
+    "cross_page_parts_are_inserted_as_one_image_after_all_crops",
     "answer_placeholder_is_replaced_at_its_original_position",
     "answer_caret_without_placeholder_preserves_following_solution",
     "explicit_answer_button_preserves_the_previous_caret",
@@ -70,6 +71,30 @@ async function resolveCrop(path='/static/uploads/tmp/manual-answer.png'){
 def test_pdf_manual_crop_target_frontend(crop_script, scenario):
     checks = r"""
 const cropScenarios={
+ async cross_page_parts_are_inserted_as_one_image_after_all_crops(){
+  const {q,answer}=ready();openAnswer();
+  const original=answer.value;
+  submitPdfCropCoordinates(true);await resolveCrop('/static/uploads/tmp/part-one.png');
+  assert.equal(answer.value,original);
+  assert.equal(window.activePdfCropSession.closed,false);
+  loadPdfCropPage(0);
+  rectWidth=80;rectHeight=90;
+  submitPdfCropCoordinates(true);await resolveCrop('/static/uploads/tmp/part-two.png');
+  const session=window.activePdfCropSession;
+  assert.deepEqual(session.cropParts.map(x=>x.page),[7,3]);
+  rectWidth=0;rectHeight=0; // The harness replaces clearPdfCropSelection with a no-op.
+  let stitched=false;
+  stitchPdfCropParts=async current=>{
+   assert.equal(current,session);stitched=true;
+   return {status:'success',image_path:'/static/uploads/tmp/combined.png'};
+  };
+  submitPdfCropCoordinates();await flush();await flush();
+  assert(stitched);assert.equal(session.closed,true);
+  assert(answer.value.includes('![插图](/static/uploads/tmp/combined.png)'));
+  assert(!answer.value.includes('part-one.png'));assert(!answer.value.includes('part-two.png'));
+  assert(answer.value.includes('第一步'));assert(answer.value.includes('第二步'));
+  assert.deepEqual(q.image_paths,['/static/uploads/tmp/combined.png']);
+ },
  async literal_reference_cannot_resurrect_the_replaced_image(){
   const old='/static/uploads/tmp/old.png',next='/static/uploads/tmp/new.png';
   const literal='`![字面图片]('+old+')`';const body=literal+'\n![原图]('+old+')';

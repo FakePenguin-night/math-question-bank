@@ -2638,7 +2638,7 @@ global.fetch = (url) => {
 
 def test_paper_missing_question_recovery_removes_only_confirmed_missing_items():
     paper_source = _read(STATIC_JS_DIR / "paper.js")
-    storage_start = paper_source.index("function saveCartToStorage()")
+    storage_start = paper_source.index("function syncShanghaiPaperScores()")
     storage_end = paper_source.index("function saveMetaToStorage()", storage_start)
     storage_source = paper_source[storage_start:storage_end]
     state_start = paper_source.index("let bankQuestionsAbortController = null;")
@@ -2740,7 +2740,7 @@ if (streamRenders !== 1 || canvasRenders !== 1 ||
 
 def test_paper_reload_removes_only_fresh_missing_questions_without_confirmation():
     source = _read(STATIC_JS_DIR / "paper.js")
-    storage_start = source.index("function saveCartToStorage()")
+    storage_start = source.index("function syncShanghaiPaperScores()")
     storage_end = source.index("function saveMetaToStorage()", storage_start)
     state_start = source.index("let bankQuestionsAbortController = null;")
     state_end = source.index("// Fetch one server-paginated page", state_start)

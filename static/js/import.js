@@ -3749,6 +3749,10 @@
             const question = parsedQuestionsData[questionIndex];
             const card = document.getElementById(`parsed-card-${questionIndex}`);
             if (!question || !card || card.__sourceQuestion !== question) return;
+            if (options.reidentify && (parsedBatchSaveInFlight || parsedQuestionSaveInFlight.has(question))) {
+                showToast('本题正在入库，请等待保存完成后重新识别。', 'info');
+                return;
+            }
             const requestedPage = pdfFigureReviewPageIndex(options.pageNumber);
             const initialPageIndex = requestedPage >= 0 ? requestedPage : 0;
             const contentInput = card.querySelector('.card-content-textarea');
@@ -3775,6 +3779,8 @@
                 modelSnapshot: JSON.stringify([question.content, question.answer_markdown]),
                 imagePathsSnapshot: JSON.stringify(question.image_paths || []),
                 replacement: replacement ? {...replacement} : null,
+                reidentify: options.reidentify === true,
+                cropParts: [],
                 targetField,
                 slotLabel: typeof options.slotLabel === 'string' ? options.slotLabel : '',
                 selections: {},
@@ -3789,6 +3795,7 @@
                 window.activePdfCropSession.selections[targetField] = {start: lastTarget.start, end: lastTarget.end};
             }
             configurePdfCropTarget(window.activePdfCropSession);
+            renderPdfCropParts();
             window.activeCropQuestionIndex = questionIndex;
             activePageIndex = initialPageIndex;
             zoomFactor = 1.0;
@@ -3987,13 +3994,85 @@
             rectHeight = 0;
             
             const confirmBtn = document.getElementById('pdfCropConfirmBtn');
-            if (confirmBtn) confirmBtn.disabled = true;
+            if (confirmBtn) confirmBtn.disabled = !window.activePdfCropSession?.cropParts?.length;
             
             const clearBtn = document.getElementById('pdfCropClearBtn');
             if (clearBtn) clearBtn.disabled = true;
         }
 
-        function submitPdfCropCoordinates() {
+        function renderPdfCropParts() {
+            const session = window.activePdfCropSession;
+            const host = document.getElementById('pdfCropParts');
+            const add = document.getElementById('pdfCropAddPartBtn');
+            if (add) {
+                add.hidden = !!session?.reidentify;
+                add.disabled = !!session?.submitting;
+            }
+            if (!host) return;
+            host.replaceChildren();
+            const parts = session?.cropParts || [];
+            host.hidden = !parts.length;
+            parts.forEach((part, index) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'px-2 py-1 mr-2 border rounded';
+                button.textContent = `截图 ${index + 1}（第 ${part.page} 页） ×`;
+                button.title = '移除此张截图';
+                button.disabled = !!session.submitting;
+                button.onclick = () => {
+                    session.cropParts.splice(index, 1);
+                    renderPdfCropParts();
+                    const confirm = document.getElementById('pdfCropConfirmBtn');
+                    confirm.disabled = !session.cropParts.length && !(rectWidth > 15 && rectHeight > 15);
+                };
+                host.appendChild(button);
+            });
+            if (parts.length) {
+                document.getElementById('pdfCropConfirmBtn').textContent = '拼合并插入';
+                document.getElementById('pdfCropTargetHint').textContent =
+                    '截图按添加顺序从上到下拼合。先添加当前框选，再切换原页继续截图，最后点击「拼合并插入」。';
+            }
+        }
+
+        async function stitchPdfCropParts(session) {
+            const images = await Promise.all(session.cropParts.map(async part => {
+                const image = new Image();
+                image.src = part.path;
+                await image.decode();
+                return image;
+            }));
+            const width = Math.max(...images.map(image => image.naturalWidth));
+            const height = images.reduce((total, image) => total + image.naturalHeight, 0) + 16 * (images.length - 1);
+            const cap = window.__processingLimits?.image_pixels || 30000000;
+            if (width * height > cap || width > 16000 || height > 16000) {
+                throw new Error('拼合图片过大，请减少截图范围或分批插入。');
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('当前浏览器无法拼合图片');
+            context.fillStyle = '#fff';
+            context.fillRect(0, 0, width, height);
+            let top = 0;
+            for (const image of images) {
+                context.drawImage(image, 0, top);
+                top += image.naturalHeight + 16;
+            }
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (!blob) throw new Error('拼合图片生成失败，请重试');
+            if (blob.size > (window.__processingLimits?.image_upload_bytes || 10 * 1024 * 1024)) {
+                throw new Error('拼合图片文件过大，请减少截图数量或范围。');
+            }
+            const form = new FormData();
+            form.append('file', blob, 'answer-pages.png');
+            const response = await fetch('/api/upload', {method: 'POST', body: form});
+            const data = await response.json();
+            if (!response.ok || data.status !== 'success') throw new Error(data.message || '拼合图片上传失败');
+            return {status: 'success', image_path: data.file_path};
+        }
+
+        function submitPdfCropCoordinates(addToQueue = false) {
             const img = document.getElementById('pdfCropActiveImage');
             const container = document.getElementById('pdfCropImageContainer');
             
@@ -4016,6 +4095,14 @@
                 closed: false
             };
             if (cropSession.submitting) return;
+            if (addToQueue && !(rectWidth > 15 && rectHeight > 15)) {
+                showToast('请先在原页上框选截图区域。', 'info');
+                return;
+            }
+            if (addToQueue && cropSession.cropParts?.length >= 20) {
+                showToast('一次最多拼合 20 张截图。', 'warning');
+                return;
+            }
             if (cropSession.snapshots && !pdfCropTargetIsCurrent(cropSession)) {
                 showToast('题卡内容已变化，请关闭截图窗口后重新选择插入位置。', 'info');
                 return;
@@ -4034,6 +4121,7 @@
                 && window.pdfPageImages?.[activePageIndex] === cropPageUrl
                 && (!cropSession.snapshots || pdfCropTargetIsCurrent(cropSession));
             cropSession.submitting = true;
+            renderPdfCropParts();
             const fieldControl = document.getElementById('pdfCropTargetField');
             const positionControl = document.getElementById('pdfCropTargetText');
             if (fieldControl) fieldControl.disabled = true;
@@ -4041,7 +4129,17 @@
             confirmBtn.disabled = true;
             confirmBtn.innerHTML = '<i class="fa-solid fa-spinner animate-spin"></i><span>正在裁剪...</span>';
             
-            fetch('/api/ai/manual-crop-pdf', {
+            const composing = !addToQueue && cropSession.cropParts?.length > 0;
+            if (composing && rectWidth > 15 && rectHeight > 15) {
+                cropSession.submitting = false;
+                renderPdfCropParts();
+                confirmBtn.disabled = false;
+                if (fieldControl) fieldControl.disabled = !!cropSession.replacement;
+                if (positionControl) positionControl.disabled = !!cropSession.replacement;
+                showToast('当前框选尚未添加，请先点击「添加截图，继续下一页」。', 'info');
+                return;
+            }
+            const operation = composing ? stitchPdfCropParts(cropSession) : fetch('/api/ai/manual-crop-pdf', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -4056,12 +4154,11 @@
                     ymax: ymax,
                     xmax: xmax
                 })
-            })
-            .then(r => {
+            }).then(r => {
                 if (!r.ok) throw new Error("裁剪失败");
                 return r.json();
-            })
-            .then(data => {
+            });
+            operation.then(async data => {
                 if (data.status === 'success') {
                     const croppedUrl = window.MathBankSafe.safeImageUrl(data.image_path);
                     if (!croppedUrl) throw new Error('裁剪接口返回了无效的图片路径');
@@ -4073,6 +4170,16 @@
                         if (window.activePdfCropSession === cropSession && !cropSession.closed) {
                             showToast('截图期间题卡已变化，已保留当前编辑；请重新选择插入位置。', 'info');
                         }
+                        return;
+                    }
+                    if (addToQueue) {
+                        cropSession.cropParts.push({path: croppedUrl, page: cropPageIndex + 1});
+                        clearPdfCropSelection();
+                        showToast('截图已添加，可切换原页继续框选。', 'success');
+                        return;
+                    }
+                    if (cropSession.reidentify) {
+                        await reidentifyParsedQuestionCrop(cropSession, croppedUrl, cropIsCurrent);
                         return;
                     }
                     
@@ -4168,12 +4275,56 @@
             .finally(() => {
                 if (!cropIsCurrent() && window.activePdfCropSession !== cropSession) return;
                 cropSession.submitting = false;
-                if (fieldControl) fieldControl.disabled = !!cropSession.replacement;
+                renderPdfCropParts();
+                if (fieldControl) fieldControl.disabled = !!cropSession.replacement || !!cropSession.cropParts?.length;
                 if (positionControl) positionControl.disabled = !!cropSession.replacement;
-                if (!cropSession.closed) confirmBtn.disabled = !(rectWidth > 15 && rectHeight > 15);
+                if (!cropSession.closed) confirmBtn.disabled = !cropSession.cropParts?.length && !(rectWidth > 15 && rectHeight > 15);
                 confirmBtn.innerHTML = '<i class="fa-solid fa-crop-simple mr-1.5"></i><span>'
-                    + (cropSession.replacement ? '确认替换此图' : '确认截取配图') + '</span>';
+                    + (cropSession.cropParts?.length ? '拼合并插入' : cropSession.reidentify ? '重新识别并更新' : cropSession.replacement ? '确认替换此图' : '确认截取配图') + '</span>';
             });
+        }
+
+        async function reidentifyParsedQuestionCrop(session, imageUrl, isCurrent) {
+            const button = document.getElementById('pdfCropConfirmBtn');
+            button.textContent = '正在重新识别…';
+            const source = await fetch(imageUrl);
+            if (!source.ok) throw new Error('无法读取选中的原图');
+            const form = new FormData();
+            form.append('file', await source.blob(), 'question-reidentify.png');
+            form.append('engine', 'default');
+            form.append('skip_tikz', 'true');
+            if (!isCurrent()) return;
+            const response = await fetch('/api/ocr', {method: 'POST', body: form});
+            const result = await response.json();
+            if (!isCurrent() || parsedBatchSaveInFlight || parsedQuestionSaveInFlight.has(session.question)) {
+                showToast('识别期间题卡已变化，当前编辑已保留。请重新框选识别。', 'info');
+                return;
+            }
+            if (!response.ok || result.status !== 'success' || !String(result.latex || '').trim()) {
+                throw new Error(result.message || '未识别到有效题目，请重新框选');
+            }
+            const question = session.question;
+            const card = session.card;
+            const input = card.querySelector(session.targetField === 'answer_markdown'
+                ? '.card-answer-textarea' : '.card-content-textarea');
+            const previous = input.value;
+            question.document_import_reidentifications = [
+                ...(question.document_import_reidentifications || []).slice(-4),
+                {field: session.targetField, previous, image_path: imageUrl, updated_at: new Date().toISOString()}
+            ];
+            input.value = result.latex;
+            question[session.targetField] = result.latex;
+            question.image_paths = Array.from(new Set([
+                ...(question.image_paths || []), ...window.MathBankImageAssets.collect(result.latex)
+            ]));
+            question.document_import_source_edited = true;
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+            renderParsedCardPreview(card, card.querySelector('.card-content-textarea').value,
+                card.querySelector('.card-answer-textarea').value);
+            updateParsedSavedState(session.questionIndex);
+            window.MathBankDocumentImportSession?.saveSoon();
+            closePdfCropModal();
+            showToast('已更新本题识别内容，请核对公式后再入库。', 'success');
         }
 
         function pdfCropTargetIsCurrent(session) {
@@ -4213,7 +4364,7 @@
 
         function configurePdfCropTarget(session, nextField) {
             if (session.submitting) return;
-            if (session.replacement && nextField) return;
+            if ((session.replacement || session.cropParts?.length) && nextField) return;
             const control = document.getElementById('pdfCropTargetText');
             const select = document.getElementById('pdfCropTargetField');
             if (nextField && ['content', 'answer_markdown'].includes(nextField)) {
@@ -4275,6 +4426,12 @@
             const confirm = document.getElementById('pdfCropConfirmBtn');
             if (confirm) confirm.innerHTML = '<i class="fa-solid fa-crop-simple mr-1.5"></i><span>'
                 + (session.replacement ? '确认替换此图' : '确认截取配图') + '</span>';
+            if (session.reidentify) {
+                if (label) label.textContent = '重新识别并替换的字段';
+                if (instructions) instructions.textContent = '选择题干或答案，在原页框选该字段的完整区域，然后重新识别。跨页题请逐页识别后在题卡内合并内容。';
+                if (hint) hint.textContent = '将重新调用识图服务，成功后替换所选字段。识别期间修改题卡会保留当前编辑。';
+                if (confirm) confirm.textContent = '重新识别并更新';
+            }
         }
 
         function pdfCropReplacementIsValid(question, snapshots, replacement) {
@@ -6882,6 +7039,7 @@
                         <div class="parsed-card-image-badges custom-scrollbar" id="card-images-badges-${index}" aria-label="本题配图文件"></div>
                         <div class="parsed-card-action-buttons">
                             ${window.pdfPageImages && window.pdfPageImages.length > 0 ? `
+                                <button type="button" onclick="openPdfCropModalForQuestion(${index}, {reidentify:true})" class="card-reidentify-btn glass-btn text-brand-700 font-bold px-3 py-1.5 rounded-lg text-[10px] whitespace-nowrap" title="框选原页中的本题，重新识别并更新题干或答案">重新识别</button>
                                 <button onclick="openPdfCropModalForQuestion(${index})" class="glass-btn text-amber-700 font-bold px-3 py-1.5 rounded-lg text-[10px] flex items-center space-x-1 shrink-0 whitespace-nowrap" title="查看 PDF 页面并拖拽框选截图">
                                     <i class="fa-solid fa-scissors"></i>
                                     <span>手动截图</span>

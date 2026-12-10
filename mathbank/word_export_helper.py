@@ -42,7 +42,10 @@ from mathbank.word_math import (
     STANDALONE_ENVIRONMENTS, iter_word_math_spans, mask_word_math_literals, word_literal_ranges,
 )
 from mathbank.question_assets import _mask_literals, image_reference_spans
-from mathbank.paper_layout import SOLUTION_LINE_CM, item_solution_space_cm, solution_space_line_count
+from mathbank.paper_layout import (
+    SHANGHAI_SCORES, SHANGHAI_TEMPLATE, SOLUTION_LINE_CM, item_solution_space_cm,
+    shanghai_section_details, solution_space_line_count,
+)
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS, WORD_CONVERSION_TIMEOUT_SECONDS
 
 
@@ -1321,6 +1324,7 @@ class WordExamBuilder:
         show_secret: bool,
         show_notice: bool,
     ) -> None:
+        is_shanghai = paper_type == SHANGHAI_TEMPLATE
         is_exam_style = paper_type in {"exam", "exam_19"}
         if show_secret and is_exam_style:
             p = self.doc.add_paragraph()
@@ -1353,12 +1357,13 @@ class WordExamBuilder:
             run = subtitle_p.add_run(subtitle)
             _set_run_font(run, 12, bold=True, cjk_font=CJK_TITLE_FONT)
 
-        if is_exam_style:
+        if is_exam_style or is_shanghai:
             meta = self.doc.add_paragraph()
             meta.alignment = WD_ALIGN_PARAGRAPH.CENTER
             meta.paragraph_format.space_before = Pt(4)
             meta.paragraph_format.space_after = Pt(6)
-            run = meta.add_run(f"本试卷共 {total_count} 题。全卷满分 {total_score} 分。考试用时 120 分钟。")
+            run = meta.add_run(f"（完卷时间：120 分钟　满分：{total_score} 分）" if is_shanghai
+                               else f"本试卷共 {total_count} 题。全卷满分 {total_score} 分。考试用时 120 分钟。")
             _set_run_font(run, 10.5, cjk_font=CJK_BODY_FONT)
 
             if show_notice:
@@ -1367,7 +1372,7 @@ class WordExamBuilder:
                 notice_head.paragraph_format.space_before = Pt(6)
                 notice_head.paragraph_format.space_after = Pt(2)
                 notice_head.paragraph_format.keep_with_next = True
-                run = notice_head.add_run("注意事项：")
+                run = notice_head.add_run("考生注意：" if is_shanghai else "注意事项：")
                 _set_run_font(run, 10.5, bold=True, cjk_font=CJK_HEADING_FONT)
 
                 notices = [
@@ -1375,6 +1380,10 @@ class WordExamBuilder:
                     "2. 回答选择题时，选出每小题答案后，用铅笔把答题卡上对应题目的答案标号涂黑，如需改动，用橡皮擦干净后，再选涂其他答案标号。回答非选择题时，将答案写在答题卡上。写在本试卷上无效。",
                     "3. 考试结束后，将本试卷和答题卡一并交回。",
                 ]
+                if is_shanghai:
+                    notices = ["1. 解答须写在答题纸的相应位置。",
+                               "2. 答卷前，请填写姓名和准考证号等信息。",
+                               f"3. 本试卷共 {total_count} 道试题。"]
                 for idx, line in enumerate(notices):
                     p = self.doc.add_paragraph()
                     p.paragraph_format.left_indent = Pt(18)
@@ -1383,17 +1392,22 @@ class WordExamBuilder:
                     p.paragraph_format.space_after = Pt(2) if idx < len(notices) - 1 else Pt(6)
                     self.add_mixed(p, line, 10.0)
 
-    def add_section_heading(self, q_type: str, items: list[PreparedQuestion], paper_type: str, chinese_index: int, custom_labels: dict[str, str] | None = None) -> None:
+    def add_section_heading(self, q_type: str, items: list[PreparedQuestion], paper_type: str, chinese_index: int, custom_labels: dict[str, str] | None = None,
+                            *, start_number: int = 1) -> None:
         count = len(items)
         section_score = sum(item.score for item in items)
         scores = {item.score for item in items}
         unit_text = f"每小题 {next(iter(scores))} 分，" if len(scores) == 1 else ""
         label = TYPE_LABELS.get(q_type, (custom_labels or {}).get(q_type, q_type))
-        if paper_type == "quiz":
+        numerals = "一二三四五六七八九十"
+        prefix = numerals[chinese_index - 1] if 0 < chinese_index <= len(numerals) else str(chinese_index)
+        shanghai_section = paper_type == SHANGHAI_TEMPLATE and q_type in SHANGHAI_SCORES
+        if shanghai_section:
+            label, detail = shanghai_section_details(q_type, [item.score for item in items], start_number)
+            heading = f"{prefix}、{label}{detail}"
+        elif paper_type == "quiz":
             heading = label
         else:
-            numerals = "一二三四五六七八九十"
-            prefix = numerals[chinese_index - 1] if 0 < chinese_index <= len(numerals) else str(chinese_index)
             heading = f"{prefix}、{label}：本题共 {count} 小题，{unit_text}共 {section_score} 分。"
         p = self.doc.add_paragraph()
         p.paragraph_format.keep_with_next = True
@@ -1402,7 +1416,7 @@ class WordExamBuilder:
             "multi_choice": "在每小题给出的四个选项中，有多项符合题目要求；有选错项不得分。",
             "detailed_answer": "解答应写出文字说明、证明过程或演算步骤。",
         }
-        if paper_type != "quiz" and q_type in details:
+        if not shanghai_section and paper_type != "quiz" and q_type in details:
             heading = f"{heading} {details[q_type]}"
 
         p.paragraph_format.space_before = Pt(6)
@@ -2389,8 +2403,8 @@ def build_word_document(
             continue
         ordered_items.extend(items)
         section_index += 1
-        builder.add_section_heading(q_type, items, paper_type, section_index, labels)
         current = EXAM_19_STARTS[q_type] if paper_type == "exam_19" else next_number
+        builder.add_section_heading(q_type, items, paper_type, section_index, labels, start_number=current)
         for item in items:
             number_by_object[id(item)] = current
             builder.add_question(item, current)

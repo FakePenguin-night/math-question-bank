@@ -9,7 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from mathbank.database import FIGURE_SIZE_VALUES, Paper, PaperQuestion, Question, get_db
-from mathbank.paper_layout import normalize_solution_space_cm, paper_question_overrides
+from mathbank.paper_layout import SHANGHAI_TEMPLATE, normalize_solution_space_cm, paper_question_overrides
 from mathbank.question_ordering import sequence_mapping
 from mathbank.question_references import export_reference_text, reference_payloads
 from mathbank.question_types import normalize_section_order
@@ -58,7 +58,7 @@ def create_paper_router(
 
             if not title or len(title) > 200 or len(subtitle) > 200:
                 raise ValueError("试卷标题不能为空，且标题与副标题均不能超过 200 字。")
-            if paper_type not in {"exam", "quiz", "exam_19"}:
+            if paper_type not in {"exam", "quiz", "exam_19", SHANGHAI_TEMPLATE}:
                 raise ValueError("不支持的试卷模板。")
             if not isinstance(questions_payload, list) or not questions_payload:
                 raise ValueError("试卷中至少需要包含一道题目。")
@@ -104,7 +104,7 @@ def create_paper_router(
                 meta["question_overrides"] = question_overrides
             if "solution_space_default" in payload:
                 meta["solution_space_default"] = normalize_solution_space_cm(
-                    payload["solution_space_default"], default=0 if paper_type == "exam_19" else 7,
+                    payload["solution_space_default"], default={"exam_19": 0, SHANGHAI_TEMPLATE: 4}.get(paper_type, 7),
                 )
 
             paper = Paper(
@@ -188,7 +188,7 @@ def create_paper_router(
             result = paper.to_dict()
             if "solution_space_default" in stored_meta:
                 result["solution_space_default"] = normalize_solution_space_cm(
-                    stored_meta["solution_space_default"], default=0 if paper.paper_type == "exam_19" else 7,
+                    stored_meta["solution_space_default"], default={"exam_19": 0, SHANGHAI_TEMPLATE: 4}.get(paper.paper_type, 7),
                 )
 
             def saved_overrides(question_id):

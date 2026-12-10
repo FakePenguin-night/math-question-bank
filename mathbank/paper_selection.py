@@ -115,10 +115,13 @@ def extract_selection_topics(prompt):
 
 
 def parse_selection_request(payload):
+    from mathbank.paper_layout import SHANGHAI_QUESTION_COUNT, SHANGHAI_TEMPLATE
+
     prompt = payload.get("prompt", "")
     if not isinstance(prompt, str) or len(prompt) > 4000:
         raise ValueError("组卷要求须为不超过4000字的文字。")
-    limit = _positive_integer(payload.get("limit", 5), "题数")
+    default_limit = SHANGHAI_QUESTION_COUNT if payload.get("paper_type") == SHANGHAI_TEMPLATE else 5
+    limit = _positive_integer(payload.get("limit", default_limit), "题数")
     # Only an overall count is inferred. Per-type numbers do not redefine it.
     matches = [match for match in re.finditer(r"(?<![第零一二两三四五六七八九十\d])([零一二两三四五六七八九十\d]+)\s*(?:道|题)(?![型目])", prompt)
                if not _negated_at(prompt, match.start())]
@@ -160,6 +163,11 @@ def parse_selection_request(payload):
         raise ValueError("已选题目ID须为至多2000个正整数。")
     positive_types, excluded_types = _question_type_intents(prompt)
     single_type = payload.get("question_type") or (positive_types[0] if len(positive_types) == 1 else "")
+    use_shanghai_template = (
+        payload.get("paper_type") == SHANGHAI_TEMPLATE and not normalized_counts
+        and limit == SHANGHAI_QUESTION_COUNT
+        and not single_type and not positive_types and not excluded_types
+    )
     review = any(not _negated_at(prompt, match.start()) for match in re.finditer(
         r"做过|考过|已抽过|已用过|用过的|旧题|重做|错题|以往用题", prompt))
     return {
@@ -170,6 +178,7 @@ def parse_selection_request(payload):
         "review": review,
         "topics": extract_selection_topics(prompt),
         "type_counts": normalized_counts,
+        "use_shanghai_template": use_shanghai_template,
         "excluded_ids": list(dict.fromkeys(excluded)),
     }
 

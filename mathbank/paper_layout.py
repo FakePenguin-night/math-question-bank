@@ -1,5 +1,33 @@
 """Small shared layout limits for paper previews and editable exports."""
 import math
+import json
+
+SHANGHAI_TEMPLATE = "exam_shanghai"
+SHANGHAI_SCORES = {
+    "fill_in_blank": (4,) * 6 + (5,) * 6,
+    "single_choice": (4, 4, 5, 5),
+    "detailed_answer": (14, 14, 14, 18, 18),
+}
+SHANGHAI_COUNTS = {kind: len(scores) for kind, scores in SHANGHAI_SCORES.items()}
+SHANGHAI_QUESTION_COUNT = sum(SHANGHAI_COUNTS.values())
+
+
+def shanghai_section_details(kind, scores, start):
+    label, instruction = {
+        "fill_in_blank": ("填空题", "请在答题纸相应编号的空格内填写结果。"),
+        "single_choice": ("单项选择题", "每题只有一个正确选项。"),
+        "detailed_answer": ("解答题", "请写出必要的文字说明、证明过程或演算步骤。"),
+    }.get(kind, ("", ""))
+    groups = []
+    if kind in ("fill_in_blank", "single_choice"):
+        from itertools import groupby
+        for score, span in groupby(scores):
+            end = start + sum(1 for _ in span) - 1
+            numbers = str(start) if start == end else f"{start}–{end}"
+            groups.append(f"第 {numbers} 题每题 {score} 分")
+            start = end + 1
+    breakdown = ("。其中" + "，".join(groups)) if groups else ""
+    return label, f"（本大题共 {len(scores)} 题，满分 {sum(scores)} 分{breakdown}）{instruction}"
 
 MAX_SOLUTION_SPACE_CM = 30.0
 SOLUTION_LINE_PX = 21.84
@@ -31,7 +59,8 @@ def paper_typography_css() -> str:
 
 def paper_layout_head() -> str:
     return (
-        f"<script>window.__paperSolutionLines = {{px: {SOLUTION_LINE_PX}, max: {MAX_SOLUTION_LINES}}};</script>\n"
+        f"<script>window.__paperSolutionLines = {{px: {SOLUTION_LINE_PX}, max: {MAX_SOLUTION_LINES}}};"
+        f"window.__shanghaiPaperScores = {json.dumps(SHANGHAI_SCORES)};</script>\n"
         f"<style>{paper_typography_css()}</style>"
     )
 
