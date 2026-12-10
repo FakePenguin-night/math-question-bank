@@ -2,6 +2,7 @@
 from io import BytesIO
 
 from docx import Document
+import pytest
 
 from mathbank.paper_helper import build_latex_document
 from mathbank.word_export_helper import build_word_document
@@ -49,3 +50,11 @@ def test_standard_exam_still_groups_mixed_questions_by_type():
     tex = build_latex_document("常规试卷", "", "exam", mixed_items())
     assert r"\section{" in tex
     assert tex.index("% MathBank-Question-ID: 12\n") < tex.index("% MathBank-Question-ID: 31\n")
+
+
+@pytest.mark.parametrize("paper_type,has_subject", [("exam", False), ("quiz", False), ("exam_19", True)])
+def test_paper_only_renders_legacy_subject_line(paper_type, has_subject):
+    tex = build_latex_document("数学作业练习", "第一周", paper_type, mixed_items())
+    assert (r"\subject[2.3em]{数学}" in tex) is has_subject
+    assert r"\title{数学作业练习}" in tex
+    assert "第一周" in tex

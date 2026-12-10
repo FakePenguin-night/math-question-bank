@@ -1097,7 +1097,7 @@ def build_latex_document(
     lines.append(r"\everymath{\displaystyle}")
     lines.append("")
     lines.append(f"\\title{{{paper_title}}}")
-    if not (is_practice or is_shanghai):
+    if paper_type == "exam_19":
         lines.append(r"\subject[2.3em]{数学}")
     lines.append("")
     lines.append(r"\begin{document}")

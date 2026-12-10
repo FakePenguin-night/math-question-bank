@@ -1222,10 +1222,9 @@ def test_word_export_title_block_matches_exam_layout():
     secret_jc = paragraphs[0].xpath("./w:pPr/w:jc/@w:val", namespaces=namespaces)
     assert secret_jc == ["left"] or not secret_jc
 
-    # Title, Subject, Meta info
+    # The summary follows the title without a separate subject paragraph.
     assert "2026高中数学期末考试" in p_texts[1]
-    assert "数  学" in p_texts[2]
-    assert "本试卷共 2 题。全卷满分 10 分。考试用时 120 分钟。" in "".join(p_texts)
+    assert p_texts[2] == "本试卷共 2 题。全卷满分 10 分。考试用时 120 分钟。"
 
     # Notices
     assert "注意事项：" in "".join(p_texts)

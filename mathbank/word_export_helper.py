@@ -1341,7 +1341,7 @@ class WordExamBuilder:
         run = title_p.add_run(title or "未命名试卷")
         _set_run_font(run, 18, bold=True, cjk_font=CJK_TITLE_FONT)
 
-        if is_exam_style:
+        if paper_type == "exam_19":
             subject_p = self.doc.add_paragraph()
             subject_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             subject_p.paragraph_format.space_before = Pt(2)

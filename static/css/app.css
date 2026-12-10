@@ -960,7 +960,7 @@ html.init-ws-paper #appNavPaper {
     line-height: var(--paper-subject-leading, 25.3333px);
 }
 .a4-paper-sheet .canvas-meta-subtitle {
-    margin-top: 14px;
+    margin-top: 6px;
     font-size: var(--paper-subtitle-size, 14px);
     line-height: var(--paper-subtitle-leading, 21.3333px);
 }
@@ -970,7 +970,7 @@ html.init-ws-paper #appNavPaper {
     align-items: center;
 }
 .a4-paper-sheet .shanghai-paper-title .canvas-meta-title { font-weight: 700; }
-.a4-paper-sheet .shanghai-paper-title .canvas-meta-subtitle { margin-top: 6px; }
+.a4-paper-sheet .paper-subject + .canvas-meta-subtitle { margin-top: 14px; }
 .a4-paper-sheet .paper-page-footer { bottom: 56px; letter-spacing: normal; }
 
 .a4-paper-sheet.a4-paper-sheet--expanded,
@@ -1110,6 +1110,12 @@ html.init-ws-paper #appNavPaper {
 .paper-stem-paragraph, .paper-question-content .paper-subquestion { line-break: strict; }
 :is(.paper-written-question, .paper-side-figure-stem) .paper-paragraph-start,
 .paper-explicit-indent { text-indent: var(--paper-paragraph-indent); }
+.paper-written-question .paper-numbered-stem { text-indent: 0; }
+.paper-numbered-stem > .paper-question-number {
+    display: inline-block;
+    min-inline-size: var(--paper-paragraph-indent);
+    white-space: nowrap;
+}
 .paper-indent-marker { display: inline-block; width: var(--paper-paragraph-indent); }
 .paper-stem-paragraph > .paper-opening-mark:first-child { margin-inline-start: -.5em; }
 .paper-closing-mark { margin-inline-end: -.5em; }

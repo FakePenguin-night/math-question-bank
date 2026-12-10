@@ -53,6 +53,33 @@ def _sample_figure(path):
     diagram.save(path)
 
 
+@pytest.mark.parametrize("width", [1600, 390])
+def test_quiz_written_question_number_shares_first_stem_line(browser, width):
+    browser.command("set", "viewport", str(width), "900")
+    _add_questions(browser, [{
+        "question_type": "detailed_answer",
+        "content": (r"如果函数 $y=f(x)$ 与 $y=g(x)$ 满足 $f(g(x))=g(f(x))$，就称这两个函数可以交换。"
+                    "\n\n(1) 判断给定的两个函数是否可以交换。\n\n(2) 说明理由。"),
+    }])
+    assert browser.evaluate(r"""(() => {
+        const card = document.querySelector('#a4PaperPreviewSheet .paper-q-item');
+        const number = card.querySelector('.paper-question-number');
+        const firstText = number.nextSibling;
+        if (number.textContent !== '1.' || firstText?.nodeType !== Node.TEXT_NODE
+            || !firstText.data.trimStart().startsWith('如果函数') || card.querySelector('.paper-written-heading')) return false;
+        const range = document.createRange();
+        const start = firstText.data.indexOf('如果函数');
+        range.setStart(firstText, start);
+        range.setEnd(firstText, start + 4);
+        const text = range.getBoundingClientRect();
+        const label = number.getBoundingClientRect();
+        const center = (text.top + text.bottom) / 2;
+        return center >= label.top && center <= label.bottom && text.left >= label.right - 1
+            && card.textContent.includes('判断给定的两个函数是否可以交换')
+            && card.textContent.includes('说明理由');
+    })()""")
+
+
 @pytest.mark.parametrize("width,paper_type", [(1600, "quiz"), (375, "exam_19")])
 def test_answer_print_matches_paper_numbers_and_paginates(browser, tmp_path, width, paper_type):
     browser.command("set", "viewport", str(width), "900")

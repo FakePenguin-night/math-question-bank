@@ -2421,6 +2421,7 @@
             } catch (e) { }
         }
         layoutPaperStemParagraphs(sheet);
+        if (meta.paper_type === 'quiz') alignPracticeQuestionNumbers(sheet);
         initializeAutoFigureSizing(sheet);
         if (sheet && !cartIncomplete) {
             rebalanceA4PaperPages(sheet, meta, totalCount, totalScore);
@@ -2562,6 +2563,19 @@
         sheet.querySelectorAll('.paper-stem-paragraph').forEach(layoutPaperProsePunctuation);
     }
 
+    function alignPracticeQuestionNumbers(sheet) {
+        for (const heading of sheet.querySelectorAll('.paper-written-heading')) {
+            const first = heading.nextElementSibling?.firstElementChild;
+            const fragment = first?.matches('.paper-stem-fragment') ? first
+                : first?.querySelector(':scope > .paper-side-figure-stem');
+            const paragraph = fragment ? fragment.firstElementChild : first;
+            if (!paragraph?.matches('.paper-stem-paragraph, p')) continue;
+            paragraph.classList.add('paper-numbered-stem');
+            paragraph.prepend(heading.firstElementChild);
+            heading.remove();
+        }
+    }
+
     function layoutPaperProsePunctuation(prose) {
         for (const formula of prose.querySelectorAll('.katex')) {
             if (formula.closest('.katex-display')) continue;
@@ -2677,7 +2691,7 @@
                     placeholder="+ 点击在此直接添加主标题"
                     class="canvas-meta-title font-bold tracking-normal text-slate-900 font-serif outline-none hover:bg-amber-50/60 focus:bg-white focus:ring-2 focus:ring-brand-200/80 rounded-lg px-3 transition-all cursor-text inline-block min-w-[200px]"
                     spellcheck="false">${(meta.title && meta.title.trim()) ? escapeHtml(meta.title) : ''}</h1>
-                ${isShanghai ? '' : '<div class="paper-subject text-slate-900 font-serif select-none">数 学</div>'}
+                ${meta.paper_type === 'exam_19' ? '<div class="paper-subject text-slate-900 font-serif select-none">数 学</div>' : ''}
                 <div contenteditable="true"
                      role="textbox" aria-label="副标题或备注" aria-multiline="true"
                      oninput="updatePaperMeta('subtitle', this.innerText)"
@@ -2904,7 +2918,7 @@
     }
 
     function getPaperTextLeading(element) {
-        if (!element?.matches('.paper-stem-paragraph, .paper-written-heading')) return null;
+        if (!element?.matches('.paper-stem-paragraph, .paper-written-heading, .paper-numbered-stem')) return null;
         const range = document.createRange();
         let top = Infinity;
         let bottom = -Infinity;
