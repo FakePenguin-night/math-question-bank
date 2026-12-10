@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture(scope="module")
 def crop_script(pdf_script):
     source = (ROOT / "static/js/import.js").read_text(encoding="utf-8")
-    begin = source.index("function openPdfCropModalForQuestion(")
+    begin = source.index("function setPdfCropExpanded(")
     opening = source[begin:source.index("function renderPdfPagesThumbnails(", begin)]
     api = (ROOT / "static/js/api.js").read_text(encoding="utf-8")
     assets = api[api.index("window.MathBankImageAssets ="):api.index("// Image references remain")]
@@ -27,7 +27,7 @@ window.MathBankModal={open(){},close(){}};
 window.MathBankDocumentImportSession={getProjectId:()=>window.__projectId,saveSoon:()=>{window.__saves+=1;}};
 window.__projectId='project-one';window.__saves=0;window.currentPdfTaskId='task-one';
 window.tempCroppedPathsThisSession=[];
-for(const id of ['pdfCropTargetField','pdfCropTargetText','pdfCropTargetHint','pdfCropModal','pdfCropClearBtn'])create(id);
+for(const id of ['pdfCropTargetField','pdfCropTargetHint','pdfCropModal','pdfCropClearBtn'])create(id);
 document.getElementById('pdfCropModal').appendChild(new Element('div'));
 function renderPdfPagesThumbnails(){}
 function setupPdfCropDrawListeners(){}
@@ -123,7 +123,6 @@ const cropScenarios={
   const span=window.MathBankImageAssets.spans(body)[0];
   openPdfCropModalForQuestion(0,{replacement:{field:'answer_markdown',...span}});
   configurePdfCropTarget(window.activePdfCropSession,'content');
-  document.getElementById('pdfCropTargetText').setSelectionRange(0,0);
   assert.equal(window.activePdfCropSession.targetField,'answer_markdown');
   assert.equal(document.getElementById('pdfCropTargetField').disabled,true);
   submitPdfCropCoordinates();await resolveCrop(next);
@@ -161,7 +160,7 @@ const cropScenarios={
  async answer_placeholder_is_replaced_at_its_original_position(){
   const {q,content,answer}=ready();const before=answer.value,report={pdf_figure_review:{total:1,verified:0,pending:1,checked:1,calls:2,items:[]}};
   renderSourceIntegrityReport(report);const record=JSON.stringify(report);openAnswer();
-  const position=document.getElementById('pdfCropTargetText');assert.equal(position.value.slice(position.selectionStart,position.selectionEnd),'[插图待补：答案几何图]');
+  const position=pdfCropTargetSelection(window.activePdfCropSession);assert.equal(answer.value.slice(position.start,position.end),'[插图待补：答案几何图]');
   submitPdfCropCoordinates();const req=await resolveCrop();assert.equal(JSON.parse(req.options.body).page_index,6);
   assert.equal(content.value,'题干正文');assert.equal(answer.value,before.replace('[插图待补：答案几何图]','![插图](/static/uploads/tmp/manual-answer.png)'));
   assert.equal(q.answer_markdown,answer.value);assert.deepEqual(q.image_paths,['/static/uploads/tmp/manual-answer.png']);
@@ -181,20 +180,25 @@ const cropScenarios={
   assert.ok(answer.value.startsWith('甲步骤。\n\n![插图]'));assert.ok(answer.value.endsWith('乙步骤。'));
  },
  async field_switch_does_not_move_answer_image_to_stem(){
-  const {content,answer}=ready('题干。','解答A。解答B。');openPdfCropModalForQuestion(0,{targetField:'content'});
+  const {content,answer}=ready('题干。','解答A。解答B。');
+  answer.setSelectionRange(4,4);answer.dispatchEvent(new Event('click'));
+  content.setSelectionRange(1,1);content.dispatchEvent(new Event('click'));
+  openPdfCropModalForQuestion(0,{targetField:'content'});
   const select=document.getElementById('pdfCropTargetField');select.value='answer_markdown';select.onchange();
-  document.getElementById('pdfCropTargetText').setSelectionRange(4,4);submitPdfCropCoordinates();await resolveCrop();
+  submitPdfCropCoordinates();await resolveCrop();
   assert.equal(content.value,'题干。');assert.ok(answer.value.startsWith('解答A。\n\n![插图]'));assert.ok(answer.value.endsWith('解答B。'));
  },
  async duplicate_placeholder_never_guesses_which_occurrence(){
   const marker='[插图待补：答案几何图]';const {answer}=ready('题干',marker+'\n中间'+marker);openAnswer();
-  const position=document.getElementById('pdfCropTargetText');assert.equal(position.selectionStart,answer.value.length);assert.equal(position.selectionEnd,answer.value.length);
-  position.setSelectionRange(0,marker.length);submitPdfCropCoordinates();await resolveCrop();
+  assert.deepEqual(pdfCropTargetSelection(window.activePdfCropSession),{start:answer.value.length,end:answer.value.length});
+  answer.setSelectionRange(0,marker.length);answer.dispatchEvent(new Event('click'));
+  openPdfCropModalForQuestion(0,{targetField:'answer_markdown'});submitPdfCropCoordinates();await resolveCrop();
   assert.equal((answer.value.match(/\[插图待补/g)||[]).length,1);assert.ok(answer.value.startsWith('![插图]'));assert.ok(answer.value.endsWith(marker));
  },
  async arbitrary_selected_solution_is_not_deleted(){
-  const {answer}=ready('题干','甲步骤。重要公式与文字。乙步骤。');openAnswer();
-  document.getElementById('pdfCropTargetText').setSelectionRange(4,12);submitPdfCropCoordinates();await resolveCrop();
+  const {answer}=ready('题干','甲步骤。重要公式与文字。乙步骤。');
+  answer.setSelectionRange(4,12);answer.dispatchEvent(new Event('click'));
+  openPdfCropModalForQuestion(0,{targetField:'answer_markdown'});submitPdfCropCoordinates();await resolveCrop();
   assert.ok(answer.value.includes('重要公式与文字。乙步骤。'));
  },
  async crop_response_cannot_overwrite_edits_to_either_field(){

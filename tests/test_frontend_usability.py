@@ -1375,7 +1375,7 @@ def test_application_shell_navigation_reuses_peer_workspaces():
     paper_source = _read(STATIC_JS_DIR / "paper.js")
     workspace_source = _read(STATIC_JS_DIR / "workspace.js")
 
-    assert elements["appNavigation"]["aria-label"] == "MathBank 主导航"
+    assert elements["appNavigation"]["aria-label"] == "中华田园企鹅主导航"
     assert elements["appNavPrimary"]["aria-label"] == "主要工作区"
     assert elements["appNavDashboard"]["data-app-nav-target"] == "dashboard"
     assert elements["appNavDashboard"]["aria-current"] == "page"
@@ -2973,7 +2973,6 @@ global.document = { createElement() { return {click() { downloads++; }}; } };
 global.fetch = async () => new Response(new Blob(['zip']), {
     headers: {'X-Word-Native-Formulas': '8', 'X-Word-Failed-Formulas': '3'}
 });
-function rememberPaperExportPreflight() {}
 """ + download + r"""
 (async () => {
     await generateAndDownloadWord({title: '样题'});

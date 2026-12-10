@@ -53,7 +53,8 @@ def test_answer_crop_stays_between_original_solution_steps(browser, width, heigh
         browser.command("click", "#pdfFigureReviewPanel .pdf-figure-review-crop")
         browser.command("wait", "--fn", "document.getElementById('pdfCropActiveImage').naturalWidth===420&&!document.getElementById('pdfCropModal').classList.contains('opacity-0')")
         assert browser.evaluate("document.getElementById('pdfCropTargetField').value") == "answer_markdown"
-        assert browser.evaluate("(()=>{const el=document.getElementById('pdfCropTargetText');return el.value.slice(el.selectionStart,el.selectionEnd)})()") == "[插图待补：答案几何图]"
+        assert browser.evaluate("!document.querySelector('#pdfCropModal textarea')")
+        assert browser.evaluate("pdfCropTargetHint.textContent.includes('待补图位置')")
         browser.command("screenshot", str(EVIDENCE / f"answer-target-{width}.png"))
         bounds = browser.evaluate("(()=>{const r=document.getElementById('pdfCropImageContainer').getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()")
         browser.command("mouse", "move", str(round(bounds["x"]+bounds["w"]*.2)), str(round(bounds["y"]+bounds["h"]*.2)))

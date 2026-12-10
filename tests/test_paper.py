@@ -14,7 +14,7 @@ def test_paper_api_flow(client):
     
     # 1. Create a question
     q_data = {
-        "content": "已知函数 $f(x) = x^2 + 2x + 1$，求 $f(1)$ 的值。\n\\begin{choices}\n\\item 1\n\\item 2\n\\item 4\n\\item 8\n\\end{choices}",
+        "content": "12. 已知函数 $f(x) = x^2 + 2x + 1$，求 $f(1)$ 的值。\n\\begin{choices}\n\\item 1\n\\item 2\n\\item 4\n\\item 8\n\\end{choices}",
         "question_type": "single_choice",
         "category_compulsory": "必修第一册",
         "category_chapter": "第一章 集合与常用逻辑用语",
@@ -54,11 +54,16 @@ def test_paper_api_flow(client):
     get_q_res = client.get(f"/api/questions/{q_id}")
     assert get_q_res.status_code == 200
     assert get_q_res.json()["usage_count"] == 1
+    assert get_q_res.json()["content"] == q_data["content"]
 
     # 4. Export LaTeX TEX Zip
     tex_res = client.post("/api/paper/export/tex", json=paper_payload, headers=headers)
     assert tex_res.status_code == 200
     assert tex_res.headers.get("content-type") == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(tex_res.content)) as archive:
+        student_tex = archive.read("试卷正文.tex").decode()
+        assert "已知函数" in student_tex
+        assert "12. 已知函数" not in student_tex
 
     # Exercise the API/package contract independently of the optional desktop
     # compiler. Native compilation and fail-closed errors have separate tests.

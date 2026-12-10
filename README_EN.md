@@ -8,6 +8,8 @@
 
 **MathBank** is a lightweight, semi-automated math question bank and exam paper layout workbench running entirely on your local computer, tailored specifically for secondary school mathematics teachers.
 
+The local web interface is branded **Night Heron** (中华田园企鹅).
+
 It provides second-level real-time previews of LaTeX formulas and geometric figures, deeply integrated with one-click exam paper creation, A4 simulation canvas layout, Gaokao-level PDF / Word exam export, AI problem solving, and one-click formula OCR recognition. No frontend build step is required: the Windows 10/11 x64 portable package bundles Python and its matching app-local VC++ Runtime so it runs right after extraction; the macOS package automatically detects Python 3.10+ on your Mac and prepares an isolated `venv`.
 
 ![MathBank Home Dashboard (Ocean Blue Theme)](docs/images/screenshot1.png)
@@ -21,7 +23,7 @@ It provides second-level real-time previews of LaTeX formulas and geometric figu
 With just basic LaTeX math formula syntax, MathBank empowers frontline math teachers to efficiently solve exam generation and lesson preparation challenges:
 
 - 🧑‍🏫 **Connect your question bank to an AI lesson-preparation tool.** The read-only Agent endpoints and CLI let a local AI tool discover curricula, question types, and knowledge points, then filter candidates and retrieve full questions, solutions, teacher reviews, and images. CLI results can be looked up by their question numbers in the web app. Check the original questions and images before teaching. [Integration guide](https://github.com/JudgePeach/math-question-bank/blob/main/docs/AI_DATABASE_GUIDE.md)
-- 🎨 **1:1 A4 Simulation Exam Layout**: Provides an intuitive exam paper canvas just like Word, complete with sealing line, title, and notice box. Supports drag-and-drop sorting, solution blank-space adjustment (0–30 cm), and one-click switching to an A3 answer sheet or the Gaokao 19-question preset.
+- 🎨 **1:1 A4 Exam Layout**: Choose the Shanghai high-school math exam, regular exam, or daily practice template. Reorder questions by dragging and adjust answer space (0–30 cm). The question picker, paper preview, and exports hide question numbers carried over from the source paper. The assembled paper assigns its own numbers.
 - **Daily practice numbering**: The **日常小练** template keeps mixed question types in selection order with continuous question numbers, without type headings or written-question score labels. Preview, printing, answer printing, PDF, Word and LaTeX use the same order; move or drag across types to reorder practice questions.
 - ⚡ **Second-Level Formula Rendering & Exam-Level Export**: Built-in professional math formula typesetting engine with real-time web preview. Choice options adapt to 4, 2, or 1 columns according to their rendered widths; long text wraps naturally while only indivisible wide formulas scroll horizontally. Sub-questions preserve leading punctuation, and web previews natively support `\iu` / `\upi` (upright i) and `\eu` / `\upe` (upright e). Supports one-click export of high-definition PDFs, editable-formula Word documents, and complete LaTeX source packages.
 - 🤖 **AI Exam Selection & Solving Assistance**: Selects existing questions from your bank according to scope, knowledge points, question types, and difficulty progression, with optional style references from complete Gaokao papers in your bank and automatic matching of bundled curriculum-standard excerpts. Single-question AI tools can also generate detailed solutions and teaching reflections.
@@ -99,7 +101,7 @@ flowchart LR
 ## 🔍 Import, Classification & Paper Building Details
 
 ### 1. Single-Question OCR & Import Resilience
-- **Replace a question image in PDF/image imports**: Select **重新选取** (Select again) beside the image thumbnail under the question editor. Draw the new crop on the source page, then confirm the replacement.
+- **Replace a question image in PDF/image imports**: Select **重新选取** (Select again) beside the image thumbnail under the question editor. Draw the new crop on the source page, then confirm the replacement. Use **放大窗口** (Expand window) in any crop dialog for a larger view. The crop selection stays in place while switching sizes. For new crops, set the insertion point in the question card before opening the dialog.
 - **Original solution screenshots for PDF/image papers**: Select **解析全部使用原卷截图** (Use original screenshots for all solutions) and include the answer pages. For digital PDFs, the app first detects complete shaded answer blocks using the printed question numbers, stems and answer labels. Remaining questions use vision when their original solution ranges and source pages can be matched uniquely. Cross-page crops are joined in page order and enter the existing review and save flow. Vision supplies geometry rather than replacement solution text. If a complete crop cannot be confirmed, the solution field stays empty. Use **答案截图** (Answer screenshot) to crop it manually. Any available transcription remains under **查看识别文字** (View recognized text) in the question card. This mode disables AI-generated solutions. With the option off, solutions are imported as text and AI can fill missing answers when enabled. Localization adds vision requests: at most 4 pages and 8 questions per batch, 12 batches per import, with no automatic retry of a failed batch. Word, TeX and Markdown retain their existing source-text extraction.
 - **Reviewed Diagrams at Original Positions**: Single-question OCR locates multiple diagrams across the stem, choices, and table cells. With TikZ disabled, verified source crops stay at their original positions without needing local LaTeX; with TikZ enabled, failed compilation or preview verification falls back to a verified source crop, or leaves a pending slot for manual cropping.
 - **Edit Protection During Recognition**: If you edit a question while OCR is running, your current text is kept and the OCR result waits for you to click **Load recognition result (载入识别结果)**. Late replies or manual crops from an outdated question state are rejected.
@@ -280,6 +282,8 @@ Supported released versions can be upgraded directly without installing intermed
 ### 1. Fast Terminal Search & Agent Read-Only Access (`scripts/search_questions.py`)
 
 The question-number and combined-filter examples below apply to the current repository source.
+
+Open a question in the local bank and choose **A4 紧凑预览** (Compact A4 preview). The question and text solution use 11 pt type, 14 pt line spacing, and 16 mm margins. Standalone question illustrations appear on separate lines below the text and align to the right. Image-only solutions scale proportionally to the 178 mm text width, with a page-height limit. A screenshot can move to the next page if it needs more room.
 
 In the local question bank, choose **批量删除** (Batch delete) to select individual questions or the current page. Selections persist across pages. Review the selected count, then choose **删除已选** (Delete selected) and confirm. Each batch can contain up to 500 questions. Deleted questions are also removed from saved papers.
 

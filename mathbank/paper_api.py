@@ -1,6 +1,7 @@
 """Question basket and saved-paper routes for the MathBank workbench."""
 
 import json
+import re
 from collections.abc import Callable
 
 from fastapi import APIRouter, BackgroundTasks, Depends
@@ -13,6 +14,13 @@ from mathbank.paper_layout import SHANGHAI_TEMPLATE, normalize_solution_space_cm
 from mathbank.question_ordering import sequence_mapping
 from mathbank.question_references import export_reference_text, reference_payloads
 from mathbank.question_types import normalize_section_order
+from mathbank.source_comments import strip_source_attribution_comment
+
+
+_PAPER_STEM_NUMBER = re.compile(
+    r"^\s*(?:[0-9０-９]{1,3}(?:\\?\.(?![0-9０-９])|．(?![0-9０-９])|[、。])"
+    r"|第[ \t]*[0-9０-９]{1,3}[ \t]*题(?:[ \t]*[：:、．.]|(?=\s)))\s*(?=\S)"
+)
 
 
 def create_paper_router(
@@ -295,6 +303,8 @@ def prepare_paper_export_questions(questions_input, db: Session, get_active_vers
         question_data = dict(question_map[question_id])
         question_data["question_references"] = refs_by_id.get(question_id, [])
         question_data = export_reference_text(question_data)
+        stem = strip_source_attribution_comment(question_data["content"])
+        question_data["content"] = _PAPER_STEM_NUMBER.sub("", stem, count=1)
         if item.get("figure_align"):
             question_data["figure_align"] = item.get("figure_align")
         if isinstance(item.get("figure_align_custom"), bool):

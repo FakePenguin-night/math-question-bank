@@ -1,12 +1,12 @@
-"""Real local export blocking and persisted preflight history, without model calls."""
+"""Real local export blocking with an immediate diagnostic, without model calls."""
 import json
-from pathlib import Path
+import re
 
 from PIL import Image
 from test_preview_browser import browser, pytestmark  # noqa: F401
 
 
-def test_missing_image_blocks_bundle_and_report_survives_workspace_redraw(browser, tmp_path):
+def test_missing_image_blocks_bundle_without_showing_history(browser):
     path = browser.root / 'static' / 'uploads' / 'preflight-browser.png'
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.new('RGB', (120, 80), 'white').save(path)
@@ -26,7 +26,9 @@ def test_missing_image_blocks_bundle_and_report_survives_workspace_redraw(browse
         PaperStore.cart=[{id:q.id,score:5,solution_space:0}];
         PaperStore.questionsMap[q.id]=q;
         Object.assign(PaperStore.meta,{paper_type:'exam',show_secret:false,show_notice:false});
-        localStorage.removeItem('mathbank_paper_export_preflights');
+        localStorage.setItem('mathbank_paper_export_preflights', JSON.stringify([{id:'a'.repeat(32),status:'passed'}]));
+        window.preflightExportMessages = [];
+        window.showToast = (message, type) => window.preflightExportMessages.push({message, type});
         renderPaperCanvas();
         return true;
     })()""" % json.dumps(question))
@@ -34,25 +36,21 @@ def test_missing_image_blocks_bundle_and_report_survives_workspace_redraw(browse
     browser.evaluate('exportPaperBundle().then(()=>true)')
     result = browser.evaluate("""(() => {
         const history=JSON.parse(localStorage.getItem('mathbank_paper_export_preflights')||'[]');
-        return {history,text:document.getElementById('paperExportPreflightStatus')?.textContent,
+        return {history,panel:!!document.getElementById('paperExportPreflightStatus'),
+          error:window.preflightExportMessages.find(item=>item.type==='error')?.message,
           cart:PaperStore.cart.map(q=>q.id)};
     })()""")
-    assert len(result['history']) == 1 and result['history'][0]['status'] == 'blocked'
-    assert result['history'][0]['id'] in result['text']
+    assert result['history'] == [{'id': 'a' * 32, 'status': 'passed'}]
+    assert not result['panel']
+    report_id = re.search(r'[a-f0-9]{32}', result['error']).group()
     assert result['cart'] == [question['id']]
     browser.evaluate('renderPaperCanvas();true')
     browser.settle()
-    selector = '#paperExportPreflightStatus button'
-    browser.command('scrollintoview', selector)
-    browser.settle()
-    browser.command('click', selector)
-    browser.command('wait', '--fn', "document.querySelector('#paperExportPreflightStatus pre')?.textContent.trim().startsWith('{')")
-    report = json.loads(browser.evaluate("document.querySelector('#paperExportPreflightStatus pre').textContent"))
-    assert report['id'] == result['history'][0]['id']
+    assert browser.evaluate("!document.getElementById('paperExportPreflightStatus')")
+    report = browser.evaluate(f"fetch('/api/paper/export/preflight/{report_id}').then(r=>r.json()).then(data=>data.preflight)")
+    assert report['id'] == report_id
     assert report['errors'][0]['question_id'] == question['id']
     assert report['errors'][0]['field'] == 'content'
     assert report['status'] == 'blocked' and report['counts']['errors'] >= 1
     assert report['errors'][0]['reference'].endswith('preflight-browser.png')
     assert not any('.pdf' in str(p) for p in browser.root.glob('*.pdf'))
-    (tmp_path / 'preflight-browser-result.json').write_text(json.dumps(report, ensure_ascii=False, indent=2))
-    browser.command('screenshot', str(tmp_path / 'preflight-browser-report.png'))

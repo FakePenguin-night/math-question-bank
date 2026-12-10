@@ -142,6 +142,13 @@ function matchesBankRating(value, {min, max}) {
     return rating > 0 && (!min || rating >= Number(min)) && (!max || rating <= Number(max));
 }
 
+function updateQuestionCompactPreviewAvailability() {
+    const button = document.getElementById('questionCompactPreviewBtn');
+    const editButton = document.getElementById('editQuestionFromPreviewBtn');
+    if (button) button.disabled = !editButton || editButton.disabled
+        || activeSidebarTab !== 'bank' || !EditorState.questionId;
+}
+
 function switchSidebarTab(tab) {
     activeSidebarTab = tab;
     if (tab !== 'bank') {
@@ -149,6 +156,7 @@ function switchSidebarTab(tab) {
         bankDeleteSelection.clear();
     }
     updateBankBatchDeleteControls();
+    updateQuestionCompactPreviewAvailability();
 
     const bankBtn = document.getElementById('sidebarTab-bank');
     const draftsBtn = document.getElementById('sidebarTab-drafts');
@@ -2037,6 +2045,97 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
             if (!button) return;
             button.disabled = !isAvailable;
             button.setAttribute('aria-disabled', isAvailable ? 'false' : 'true');
+            updateQuestionCompactPreviewAvailability();
+        }
+
+        let questionCompactPreview = null;
+
+        function updateQuestionCompactPage(session) {
+            if (session !== questionCompactPreview || !session.stage.clientWidth) return;
+            // Zoom the fixed-size sheet to fit. Measure columns in unscaled CSS units.
+            const style = getComputedStyle(session.stage);
+            const room = session.stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            session.sheet.style.zoom = String(Math.min(1, room / session.sheet.offsetWidth));
+            const width = session.pageWindow.clientWidth;
+            const gap = parseFloat(getComputedStyle(session.flow).columnGap);
+            const stride = width + gap;
+            const count = Math.max(1, 1 + Math.ceil((session.flow.scrollWidth - width - 1) / stride));
+            session.index = Math.min(Math.max(0, session.index), count - 1);
+            session.pageWindow.scrollLeft = session.index * stride;
+            document.getElementById('questionCompactPageStatus').textContent = `第 ${session.index + 1} / ${count} 页`;
+            const navigation = document.getElementById('questionCompactNavigation');
+            navigation.hidden = count === 1;
+            navigation.firstElementChild.disabled = session.index === 0;
+            navigation.lastElementChild.disabled = session.index === count - 1;
+        }
+
+        function openQuestionCompactPreview() {
+            const button = document.getElementById('questionCompactPreviewBtn');
+            if (questionCompactPreview || !button || button.disabled || activeSidebarTab !== 'bank') return;
+            const modal = document.getElementById('questionCompactPreviewModal');
+            const session = {
+                stage: document.getElementById('questionCompactStage'),
+                sheet: document.getElementById('questionCompactSheet'),
+                pageWindow: document.getElementById('questionCompactPageWindow'),
+                flow: document.getElementById('questionCompactFlow'),
+                index: 0
+            };
+            const content = document.getElementById('editContent').value;
+            const answer = document.getElementById('editAnswerMarkdown').value;
+            const review = document.getElementById('editReview').value;
+            const stem = document.getElementById('questionCompactStem');
+            const analysis = document.getElementById('questionCompactAnswer');
+            questionCompactPreview = session;
+            modal.classList.remove('hidden');
+            window.MathBankModal.open(modal, {onEscape: closeQuestionCompactPreview});
+            renderQuestionPreviewContent(stem, content, {
+                imageLayouts: FigureLayoutState.imageLayouts,
+                referenceContext: window.QuestionReferenceState.context('content', content)
+            });
+            const privatePaths = new Set(TikzState.referencePaths());
+            const stemPaths = window.MathBankImageAssets.withoutReviewOnly(uploadedImages, content, answer, review);
+            const answerPaths = new Set(window.collectAnswerImagePaths(answer));
+            const stemImages = [...stemPaths.filter(path => !answerPaths.has(path)),
+                ...TikzState.contentAssets.map(asset => asset.image_path)].filter(path => !privatePaths.has(path));
+            appendReadOnlyQuestionImages(stem, stemImages, '题干配图');
+            const standaloneFigures = stem.querySelectorAll(':scope > img, :scope > div[class*="mb-inline-image-align-"]');
+            stem.append(...standaloneFigures);
+            window.renderReadOnlyQuestionAnswer(analysis, {
+                answer_markdown: answer, answer_tikz_assets: TikzState.answerAssets
+            }, window.QuestionReferenceState.context('answer_markdown', answer));
+            const hasAnalysisText = Boolean(analysis.textContent.trim());
+            const hasAnalysisImage = Boolean(analysis.querySelector('img'));
+            analysis.classList.toggle('question-compact-answer-screenshot', hasAnalysisImage && !hasAnalysisText);
+            if (!hasAnalysisText && !hasAnalysisImage) analysis.textContent = '暂无解析。';
+            session.stage.scrollTop = 0;
+            const refresh = () => updateQuestionCompactPage(session);
+            session.resize = refresh;
+            window.addEventListener('resize', refresh);
+            session.flow.querySelectorAll('img').forEach(image => {
+                image.addEventListener('load', refresh, {once: true});
+                image.loading = 'eager';
+            });
+            refresh();
+            document.fonts?.ready.then(refresh);
+        }
+
+        function changeQuestionCompactPage(direction) {
+            const session = questionCompactPreview;
+            if (!session) return;
+            session.index += direction;
+            updateQuestionCompactPage(session);
+            session.stage.scrollTop = 0;
+        }
+
+        function closeQuestionCompactPreview() {
+            if (!questionCompactPreview) return;
+            window.removeEventListener('resize', questionCompactPreview.resize);
+            questionCompactPreview = null;
+            const modal = document.getElementById('questionCompactPreviewModal');
+            window.MathBankModal.close(modal);
+            modal.classList.add('hidden');
+            document.getElementById('questionCompactStem').replaceChildren();
+            document.getElementById('questionCompactAnswer').replaceChildren();
         }
 
         function openQuestionEditorModal(panelId = 'content') {
@@ -5216,19 +5315,23 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
         }
         window.renderQuestionPreviewContent = renderQuestionPreviewContent;
 
-        window.renderReadOnlyQuestionAnswer = function (container, item) {
-            renderQuestionPreviewContent(container, item.answer_markdown, {imageLayouts: item.image_layouts});
+        function appendReadOnlyQuestionImages(container, paths, alt) {
             const safe = window.MathBankSafe.safeImageUrl;
             const seen = new Set(Array.from(container.querySelectorAll('img'), image => safe(image.getAttribute('src'))));
-            for (const asset of item.answer_tikz_assets || []) {
-                const src = safe(asset?.image_path);
+            for (const path of paths) {
+                const src = safe(path);
                 if (!src || seen.has(src)) continue;
                 seen.add(src);
                 const image = document.createElement('img');
-                image.alt = '解析配图';
+                image.alt = alt;
                 image.src = src;
                 container.append(image);
             }
+        }
+
+        window.renderReadOnlyQuestionAnswer = function (container, item, referenceContext) {
+            renderQuestionPreviewContent(container, item.answer_markdown, {imageLayouts: item.image_layouts, referenceContext});
+            appendReadOnlyQuestionImages(container, (item.answer_tikz_assets || []).map(asset => asset?.image_path), '解析配图');
         };
 
 

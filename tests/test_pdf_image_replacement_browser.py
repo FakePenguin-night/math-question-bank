@@ -103,7 +103,7 @@ def _open_replacement(browser, selector, keyboard=None):
     controls = browser.evaluate(r"""(()=>{
       const old=document.querySelector('#pdfCropReplacementPreview img');
       return {field:document.getElementById('pdfCropTargetField').disabled,
-        text:document.getElementById('pdfCropTargetText').disabled,
+        text:!document.querySelector('#pdfCropModal textarea'),
         button:document.getElementById('pdfCropConfirmBtn').textContent,
         original:old?.getAttribute('src'),replacement:window.activePdfCropSession.replacement,
         opened:window.__replacementOpened.length,overflow:document.documentElement.scrollWidth>innerWidth+1};
@@ -183,6 +183,10 @@ def test_explicit_stem_image_actions_select_one_occurrence(browser):
         ]
         replacement = _open_replacement(browser, actions + ":nth-child(2)", keyboard="Enter")
         assert replacement["field"] == "content" and replacement["start"] > content.index("![图二]")
+        original_height = browser.evaluate("document.getElementById('pdfCropCanvasWrapper').clientHeight")
+        browser.command("click", "#pdfCropExpandBtn")
+        assert browser.evaluate("document.getElementById('pdfCropExpandBtn').getAttribute('aria-pressed')") == "true"
+        assert browser.evaluate("document.getElementById('pdfCropCanvasWrapper').clientHeight") > original_height
         _draw_and_submit(browser)
         browser.command("wait", "--fn", "parsedQuestionsData[0].content.includes('replacement-new.png')")
         state = _state(browser)
@@ -282,7 +286,7 @@ def test_cancel_failure_and_late_crop_keep_existing_content(browser):
         state = _state(browser)
         assert state["content"] == content and state["answer"] == answer and state["paths"] == [OLD]
         assert not browser.evaluate("document.getElementById('pdfCropModal').classList.contains('hidden')")
-        assert browser.evaluate("document.getElementById('pdfCropTargetField').disabled&&document.getElementById('pdfCropTargetText').disabled")
+        assert browser.evaluate("document.getElementById('pdfCropTargetField').disabled&&!document.querySelector('#pdfCropModal textarea')")
         browser.evaluate("closePdfCropModal();window.__replacementFail=false;window.__replacementHold=true;true")
         browser.command("wait", "--fn", "document.getElementById('pdfCropModal').classList.contains('hidden')")
         _open_replacement(browser, selector)

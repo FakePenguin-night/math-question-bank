@@ -3,13 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>判桃MATH</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <title>中华田园企鹅</title>
     <link rel="icon" type="image/png" sizes="256x256" href="/static/favicon.png">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="shortcut icon" href="/favicon.ico">
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-    <link rel="mask-icon" href="/favicon.svg" color="#F59E0B">
     
     <!-- Tailwind CSS -->
     <script src="/static/lib/tailwind/tailwind.min.js"></script>
@@ -72,14 +70,14 @@
 
     <!-- Persistent application navigation. Core actions continue to call the
          existing workspace and modal functions; this is a UI shell only. -->
-    <aside id="appNavigation" class="app-navigation" aria-label="MathBank 主导航">
+    <aside id="appNavigation" class="app-navigation" aria-label="中华田园企鹅主导航">
         <div class="app-nav-brand">
             <span class="app-nav-logo" aria-hidden="true">
                 <img src="/static/favicon.png" alt="">
             </span>
             <span class="app-nav-brand-copy">
-                <strong>MathBank</strong>
-                <small>本地教研工作台</small>
+                <strong>中华田园企鹅</strong>
+                <small lang="en">Night Heron</small>
             </span>
         </div>
 
@@ -142,12 +140,16 @@
     <header class="glass-panel sticky top-0 z-40 w-full h-12 flex items-center justify-between px-6">
         <div class="flex items-center space-x-3">
             <!-- 1. Absolute Top-Left Anchor: Logo & Title -->
-            <div id="appLogoMark" class="h-10 w-10 rounded-xl overflow-hidden shadow-sm shrink-0 flex items-center justify-center">
-                <img src="/static/favicon.png" alt="MathBank Logo" class="w-full h-full object-cover">
+            <div id="appLogoMark" class="shrink-0 flex items-center gap-2">
+                <span class="app-nav-logo"><img src="/static/favicon.png" alt=""></span>
+                <span class="app-nav-brand-copy">
+                    <strong>中华田园企鹅</strong>
+                    <small lang="en">Night Heron</small>
+                </span>
             </div>
             <div class="relative" id="workspaceDropdownContainer">
                 <div onclick="toggleWorkspaceDropdown(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleWorkspaceDropdown(event)}" id="workspaceDropdownBtn" role="button" tabindex="0" aria-label="切换工作台" aria-haspopup="menu" aria-expanded="false" class="group cursor-pointer rounded-xl px-2 py-1 -mx-2 hover:bg-slate-200/50 dark:hover:bg-slate-800/60 active:scale-95 transition-all" title="点击切换工作台">
-                    <span class="font-semibold text-lg tracking-tight font-['Outfit'] brand-title block">MathBank</span>
+                    <span class="font-semibold text-lg tracking-tight font-['Outfit'] brand-title block">中华田园企鹅</span>
                     <div class="flex items-center space-x-1 -mt-1">
                         <span id="currentWorkspaceName" class="text-sm font-medium text-slate-700 dark:text-slate-200">工作台</span>
                         <i class="fa-solid fa-chevron-down text-[9px] text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300 transition-transform duration-200" id="workspaceDropdownArrow"></i>
@@ -1128,10 +1130,15 @@
                     <i class="fa-solid fa-file-invoice text-indigo-500"></i>
                     <span>题目详情</span>
                 </span>
-                <button type="button" id="editQuestionFromPreviewBtn" disabled onclick="openQuestionEditorModal()" class="bank-detail-edit-btn glass-btn-primary rounded-xl" aria-label="编辑当前题目">
-                    <i class="fa-solid fa-pen" aria-hidden="true"></i>
-                    <span>编辑</span>
-                </button>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                    <button type="button" id="questionCompactPreviewBtn" disabled onclick="openQuestionCompactPreview()" class="glass-btn rounded-xl px-3 py-2 text-xs whitespace-nowrap">
+                        <span>A4 紧凑预览</span>
+                    </button>
+                    <button type="button" id="editQuestionFromPreviewBtn" disabled onclick="openQuestionEditorModal()" class="bank-detail-edit-btn glass-btn-primary rounded-xl" aria-label="编辑当前题目">
+                        <i class="fa-solid fa-pen" aria-hidden="true"></i>
+                        <span>编辑</span>
+                    </button>
+                </div>
             </div>
 
             <!-- Beautiful Paper View Card -->
@@ -1334,7 +1341,7 @@
             <div class="qa-workspace-content">
                 <div class="qa-heading">
                     <h2 id="qaWorkspaceTitle">QA · 常见问题</h2>
-                    <p>MathBank 使用问答</p>
+                    <p>中华田园企鹅使用问答</p>
                     <p id="qaSourceNote" class="qa-source-note"></p>
                 </div>
                 <div class="qa-search-row">
@@ -1843,15 +1850,15 @@
                 <!-- About & Version Update Tab Content -->
                 <div id="settings-tab-about" class="space-y-4 hidden">
                     <div class="flex items-center space-x-4 p-4 rounded-2xl bg-gradient-to-r from-brand-50/60 to-indigo-50/60 dark:from-brand-500/10 dark:to-indigo-500/10 border border-brand-200/60 dark:border-brand-500/20">
-                        <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-500 to-indigo-600 text-white flex items-center justify-center text-2xl shadow-md shrink-0">
-                            <i class="fa-solid fa-cube"></i>
+                        <div class="w-14 h-14 rounded-2xl overflow-hidden shadow-md shrink-0">
+                            <img src="/static/favicon.png" alt="" class="w-full h-full object-cover">
                         </div>
                         <div class="flex-1">
                             <div class="flex items-center space-x-2">
-                                <h4 class="font-bold text-base text-slate-800 dark:text-white">MathBank 本地数学题库系统</h4>
+                                <h4 class="font-bold text-base text-slate-800 dark:text-white">中华田园企鹅</h4>
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-600 text-white" id="aboutCurrentVersionBadge">v2.0.1</span>
                             </div>
-                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">本地轻量化数学题库</p>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1" lang="en">Night Heron</p>
                         </div>
                     </div>
 
@@ -2639,53 +2646,85 @@
         </div>
     </div>
     
+    <div id="questionCompactPreviewModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="questionCompactPreviewTitle" class="fixed inset-0 z-50 glass-modal-overlay flex items-center justify-center hidden">
+        <div class="glass-modal question-compact-dialog rounded-2xl flex flex-col overflow-hidden">
+            <header class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 px-4 py-2">
+                <h2 id="questionCompactPreviewTitle" class="font-semibold text-sm">A4 紧凑预览</h2>
+                <div class="flex flex-wrap items-center gap-2">
+                    <div id="questionCompactNavigation" hidden>
+                        <button type="button" class="glass-btn px-2 py-1.5 rounded-lg text-xs" onclick="changeQuestionCompactPage(-1)">上一页</button>
+                        <span id="questionCompactPageStatus" class="mx-1 text-xs" role="status"></span>
+                        <button type="button" class="glass-btn px-2 py-1.5 rounded-lg text-xs" onclick="changeQuestionCompactPage(1)">下一页</button>
+                    </div>
+                    <button type="button" data-modal-close aria-label="关闭 A4 紧凑预览" onclick="closeQuestionCompactPreview()" class="glass-btn w-9 h-9 rounded-lg">
+                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </header>
+            <div id="questionCompactStage" class="question-compact-stage flex-1 min-h-0 overflow-auto">
+                <article id="questionCompactSheet" class="question-compact-sheet" aria-label="A4 预览页">
+                    <div id="questionCompactPageWindow" class="question-compact-page-window">
+                        <div id="questionCompactFlow" class="question-compact-flow">
+                            <section>
+                                <h3>题干</h3>
+                                <div id="questionCompactStem" class="question-compact-text question-compact-stem"></div>
+                            </section>
+                            <section>
+                                <h3>解析</h3>
+                                <div id="questionCompactAnswer" class="question-compact-text question-compact-answer"></div>
+                            </section>
+                        </div>
+                    </div>
+                </article>
+            </div>
+        </div>
+    </div>
+
     <!-- PDF PAGE VIEWER & MANUAL CROP LIGHTBOX MODAL - Apple Glass Style -->
     <div id="pdfCropModal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="pdfCropModalTitle" class="fixed inset-0 glass-modal-overlay z-50 flex items-center justify-center hidden opacity-0 transition-opacity duration-300">
-        <div class="glass-modal rounded-2xl w-full max-w-5xl h-[85vh] flex flex-col transform scale-95 transition-transform duration-300 overflow-hidden">
+        <div class="glass-modal pdf-crop-dialog rounded-2xl flex flex-col transform scale-95 transition-transform duration-300 overflow-hidden">
             <!-- Modal Header -->
-            <div class="flex justify-between items-center border-b border-slate-200/50 px-6 py-4 shrink-0">
+            <div class="flex justify-between items-center gap-2 border-b border-slate-200/50 px-4 py-2 shrink-0">
                 <h3 id="pdfCropModalTitle" class="font-bold text-base text-slate-800 flex items-center space-x-2">
                     <i class="fa-solid fa-scissors text-brand-600"></i>
-                    <span>PDF 试卷页面预览与手动插图裁剪</span>
+                    <span>原卷截图</span>
                 </h3>
-                <div class="flex items-center space-x-3">
+                <div class="flex items-center gap-2">
                     <span class="text-xs text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200" id="pdfCropPageIndicator">第 1 / 1 页</span>
+                    <button type="button" id="pdfCropExpandBtn" onclick="togglePdfCropExpanded()" aria-label="放大截图窗口" aria-pressed="false" title="放大截图窗口" class="glass-btn h-9 px-2.5 flex items-center gap-1.5 rounded-lg text-xs whitespace-nowrap">
+                        <i class="fa-solid fa-expand" aria-hidden="true"></i><span>放大窗口</span>
+                    </button>
                     <button type="button" data-modal-close onclick="closePdfCropModal()" aria-label="关闭 PDF 裁剪弹窗" class="glass-btn w-9 h-9 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 transition-all">
                         <i class="fa-solid fa-xmark text-lg"></i>
                     </button>
                 </div>
             </div>
 
-            <div class="border-b border-slate-200 px-6 py-3 space-y-2 shrink-0 bg-slate-50">
+            <div class="pdf-crop-target-bar border-b border-slate-200 px-4 py-1.5 shrink-0 bg-slate-50">
                 <label id="pdfCropTargetLabel" for="pdfCropTargetField" class="text-xs font-semibold text-slate-700">截图插入位置</label>
                 <select id="pdfCropTargetField" class="glass-select px-2 py-1 rounded-lg text-xs" aria-label="截图插入字段">
                     <option value="content">题干</option>
                     <option value="answer_markdown">答案与解析</option>
                 </select>
-                <p id="pdfCropTargetInstructions" class="text-[11px] text-slate-600">在下方原文中点击需要插图的位置，再在原页上框选。选中的待补图标记会被原位替换。</p>
-                <div id="pdfCropReplacementPreview" hidden class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
-                    <div class="flex items-center gap-3">
-                        <img alt="本次要替换的旧插图" data-safe-image-open="true" class="max-w-[96px] max-h-[64px] object-contain bg-white rounded cursor-zoom-in">
-                        <span class="text-[11px] text-amber-800">待替换的原图（点击可放大）<br>在原 PDF 中重新框选，确认后原位替换。</span>
+                <div id="pdfCropReplacementPreview" hidden class="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1">
+                    <div class="flex items-center gap-2">
+                        <img alt="本次要替换的旧插图" data-safe-image-open="true" class="w-9 h-8 object-contain bg-white rounded cursor-zoom-in">
+                        <span class="text-[11px] text-amber-800">待替换的原图</span>
                     </div>
                 </div>
-                <textarea id="pdfCropTargetText" readonly rows="3" aria-label="点击原文选择截图插入位置" class="glass-input w-full px-3 py-2 rounded-lg text-xs font-mono resize-y max-h-36"></textarea>
-                <p id="pdfCropTargetHint" class="text-[10px] text-slate-500"></p>
+                <p id="pdfCropTargetHint" class="text-[11px] text-slate-600"></p>
             </div>
 
             <!-- Modal Content (Split Pane) -->
-            <div id="pdfCropModalContent" class="flex-1 flex overflow-hidden">
+            <div id="pdfCropModalContent" class="flex-1 flex min-h-0 overflow-hidden">
                 <!-- Left Sidebar: Page thumbnails list -->
-                <div class="w-48 border-r border-slate-300/60 p-3 flex flex-col space-y-2 bg-slate-50/50 overflow-y-auto custom-scrollbar" id="pdfPagesThumbnailsContainer">
+                <div class="w-28 shrink-0 border-r border-slate-300/60 p-2 flex flex-col space-y-2 bg-slate-50/50 overflow-y-auto custom-scrollbar" id="pdfPagesThumbnailsContainer">
                     <!-- Page Thumbnails will be dynamically injected here -->
                 </div>
 
                 <!-- Main Editing Area -->
-                <div class="flex-1 flex flex-col bg-slate-900 overflow-hidden relative">
-                    <!-- Canvas / Drawing Workspace -->
-                    <div class="flex-1 overflow-auto flex p-6 select-none relative" id="pdfCropCanvasWrapper">
-                        <!-- Floating Zoom Controls -->
-                        <div class="absolute top-4 right-4 z-10 flex items-center space-x-1.5 bg-slate-950/80 backdrop-blur border border-slate-800 rounded-xl p-1.5 shadow-lg select-none">
+                <div class="flex-1 min-w-0 min-h-0 flex flex-col bg-slate-900 overflow-hidden relative">
+                        <div class="self-end shrink-0 flex items-center gap-1 bg-slate-950/80 border border-slate-800 rounded-lg p-1 m-1 select-none" role="group" aria-label="原卷页面缩放">
                             <button type="button" onclick="zoomPdfCropOut()" aria-label="缩小 PDF 页面" class="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors">
                                 <i class="fa-solid fa-minus text-[10px]"></i>
                             </button>
@@ -2697,8 +2736,9 @@
                                 <i class="fa-solid fa-rotate-left text-[10px]"></i>
                             </button>
                         </div>
-                        <div class="relative inline-block" id="pdfCropImageContainer" style="cursor: crosshair; margin: auto;">
-                            <img id="pdfCropActiveImage" src="" alt="Active PDF Page" class="max-w-[70vw] max-h-[60vh] select-none pointer-events-none shadow-2xl">
+                    <div class="flex-1 min-h-0 overflow-auto flex p-2 select-none" id="pdfCropCanvasWrapper">
+                        <div class="relative shrink-0 m-auto cursor-crosshair" id="pdfCropImageContainer">
+                            <img id="pdfCropActiveImage" alt="当前原卷页面" draggable="false" class="block select-none pointer-events-none shadow-2xl">
                             <!-- SVG overlay or relative overlay for selection rectangle -->
                             <div id="pdfCropOverlayRect" class="absolute border-2 border-brand-500 bg-brand-500/25 hidden pointer-events-none">
                                 <div class="absolute -top-1.5 -left-1.5 w-3 h-3 bg-brand-600 border border-white rounded-full"></div>
@@ -2711,10 +2751,10 @@
 
                     <!-- Lower action bar -->
                     <div id="pdfCropParts" class="px-4 py-2 bg-slate-950 text-slate-200 text-xs" hidden aria-live="polite"></div>
-                    <div id="pdfCropActionBar" class="p-4 bg-slate-950 border-t border-slate-800 flex justify-between items-center shrink-0">
+                    <div id="pdfCropActionBar" class="p-2 bg-slate-950 border-t border-slate-800 flex justify-between items-center shrink-0">
                         <div id="pdfCropHint" class="text-[10px] text-slate-400 flex items-center space-x-1.5">
                             <i class="fa-solid fa-circle-info text-brand-500"></i>
-                            <span>提示：在上方 PDF 页面图上按住鼠标左键并拖拽，即可框选题目中的几何插图区域。</span>
+                            <span>在原卷上拖动框选截图范围。</span>
                         </div>
                         <div class="flex items-center space-x-3">
                             <button id="pdfCropAddPartBtn" type="button" onclick="submitPdfCropCoordinates(true)" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold border border-slate-700">添加截图，继续下一页</button>

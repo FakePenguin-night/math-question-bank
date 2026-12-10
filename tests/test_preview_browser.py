@@ -132,6 +132,44 @@ def browser(tmp_path_factory):
                     server.wait(timeout=5)
 
 
+def test_question_detail_compact_preview_preserves_a4_and_paginates(browser):
+    browser.command("set", "viewport", "1440", "950")
+    question_id = browser.evaluate(r"""
+        (async () => {
+            selectWorkspace('bank', '题库管理');
+            switchSidebarTab('bank');
+            const form = new FormData();
+            form.set('content', 'A4 紧凑预览：求 $f(x)$。');
+            form.set('question_type', 'detailed_answer');
+            form.set('difficulty', 'medium');
+            form.set('answer_markdown', Array.from({length: 150}, (_, index) =>
+                `第 ${index + 1} 步，化简 $x^2-1$ 并说明理由。`).join('\n\n'));
+            const result = await (await fetch('/api/questions', {method: 'POST', body: form})).json();
+            selectQuestion(result.question, {silent: true});
+            return result.question.id;
+        })()
+    """)
+    browser.command("wait", "--fn", f"EditorState.questionId==={question_id}&&!questionCompactPreviewBtn.disabled")
+    browser.command("click", "#questionCompactPreviewBtn")
+    try:
+        actual = browser.evaluate(r"""
+            (() => {
+                const sheet = document.getElementById('questionCompactSheet');
+                const style = getComputedStyle(sheet);
+                return [sheet.offsetWidth, sheet.offsetHeight, parseFloat(style.fontSize), parseFloat(style.lineHeight)];
+            })()
+        """)
+        assert actual == pytest.approx([794, 1123, 11 * 96 / 72, 14 * 96 / 72], abs=0.1)
+        browser.command("click", "#questionCompactNavigation button:last-child")
+        assert browser.evaluate("questionCompactPageStatus.textContent.startsWith('第 2 / ')")
+        assert browser.evaluate("questionCompactPageWindow.scrollLeft > questionCompactPageWindow.clientWidth")
+        browser.command("set", "viewport", "390", "844")
+        browser.command("wait", "--fn", "parseFloat(questionCompactSheet.style.zoom)<.6")
+        assert browser.evaluate("questionCompactSheet.offsetWidth===794 && questionCompactPageStatus.textContent.startsWith('第 2 / ')")
+    finally:
+        browser.evaluate("closeQuestionCompactPreview(); true")
+
+
 def test_association_switching_and_real_unsaved_changes(browser, tmp_path):
     browser.command("set", "viewport", "1600", "1100")
     ids = browser.evaluate(r"""

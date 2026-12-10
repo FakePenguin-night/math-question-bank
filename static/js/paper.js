@@ -12,7 +12,7 @@
     const STORAGE_KEY_META = 'mathbank_paper_meta';
     const DEFAULT_PAPER_TEMPLATE = 'exam_shanghai';
     const paperTemplateLabels = {
-        exam_shanghai: '上海高中数学卷（21 题）', exam_19: '19题高考卷（含答题卡）',
+        exam_shanghai: '上海高中数学卷（21 题）',
         exam: '常规试卷', quiz: '日常小练',
     };
     const shanghaiScores = window.__shanghaiPaperScores || {};
@@ -127,6 +127,7 @@
 
     // Load State from LocalStorage
     function normalizePaperTemplate(value) {
+        if (value === 'exam_19') return 'exam';
         return Object.hasOwn(paperTemplateLabels, value) ? value : DEFAULT_PAPER_TEMPLATE;
     }
 
@@ -2400,7 +2401,6 @@
 
         // Render math in the editable A4 sheet.
         const sheet = document.getElementById('a4PaperPreviewSheet');
-        renderPaperExportPreflightHistory();
         renderPaperSubquestionNumbers(sheet);
         applyPaperPreviewZoom(sheet);
         if (sheet && typeof renderMathInElement === 'function') {
@@ -3833,74 +3833,10 @@
         });
     }
 
-    const PAPER_PREFLIGHT_HISTORY_KEY = 'mathbank_paper_export_preflights';
-
-    function readPaperPreflightHistory() {
-        try {
-            const items = JSON.parse(localStorage.getItem(PAPER_PREFLIGHT_HISTORY_KEY) || '[]');
-            return Array.isArray(items) ? items.filter(item => item && /^[a-f0-9]{32}$/.test(item.id)).slice(0, 5) : [];
-        } catch (error) { return []; }
-    }
-
-    function rememberPaperExportPreflight(response, payload = null) {
-        const report = payload && payload.preflight;
-        const headerId = response && response.headers && response.headers.get('X-Export-Preflight-ID');
-        const id = report && report.id || headerId;
-        if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) return '';
-        const record = { id, status: report && report.status || 'passed', recorded_at: new Date().toISOString() };
-        const history = [record, ...readPaperPreflightHistory().filter(item => item.id !== id)].slice(0, 5);
-        try { localStorage.setItem(PAPER_PREFLIGHT_HISTORY_KEY, JSON.stringify(history)); } catch (error) {}
-        renderPaperExportPreflightHistory();
-        return id;
-    }
-
-    function renderPaperExportPreflightHistory() {
-        const actions = document.querySelector('#a4PaperPreviewSheet .paper-preview-actions');
-        if (!actions) return;
-        const old = document.getElementById('paperExportPreflightStatus');
-        if (old) old.remove();
-        const history = readPaperPreflightHistory();
-        if (!history.length) return;
-        const panel = document.createElement('div');
-        panel.id = 'paperExportPreflightStatus';
-        panel.className = 'mt-2 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300';
-        const title = document.createElement('div');
-        title.textContent = '最近导出预检（保留最近 5 次）';
-        title.className = 'mb-1 font-semibold';
-        panel.appendChild(title);
-        history.forEach(item => {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'block py-1 text-left underline';
-            button.textContent = `查看预检 ${item.id} · ${item.status}`;
-            button.addEventListener('click', async () => {
-                button.disabled = true;
-                let detail = panel.querySelector('pre');
-                if (!detail) {
-                    detail = document.createElement('pre');
-                    detail.className = 'mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all';
-                    detail.setAttribute('aria-live', 'polite');
-                    panel.appendChild(detail);
-                }
-                detail.textContent = '正在读取预检报告…';
-                try {
-                    const response = await fetch(`/api/paper/export/preflight/${item.id}`);
-                    const data = await response.json();
-                    if (!response.ok) throw new Error(data.message || '预检报告读取失败');
-                    detail.textContent = JSON.stringify(data.preflight, null, 2);
-                } catch (error) {
-                    detail.textContent = error.message || '预检报告读取失败';
-                } finally { button.disabled = false; }
-            });
-            panel.appendChild(button);
-        });
-        actions.appendChild(panel);
-    }
-
     function paperExportErrorMessage(response, payload, fallback) {
-        const id = rememberPaperExportPreflight(response, payload);
-        const message = payload && payload.message || fallback;
-        return id ? `${message}（预检：${id}，可在卷面上方回读）` : message;
+        const id = payload?.preflight?.id || response?.headers?.get('X-Export-Preflight-ID');
+        const message = payload?.message || fallback;
+        return typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) ? `${message}（预检报告：${id}）` : message;
     }
 
     function renderPaperAnswerPrint(output, title) {
@@ -4090,7 +4026,6 @@
 
             if (res.ok && res.headers.get('content-type')?.includes('application/pdf')) {
                 document.getElementById('paperCompileErrorPanel')?.remove();
-                rememberPaperExportPreflight(res);
                 const blob = await res.blob();
                 const url = URL.createObjectURL(blob);
                 if (tab && !tab.closed) {
@@ -4520,7 +4455,6 @@
                 return;
             }
 
-            rememberPaperExportPreflight(res);
             const blob = await res.blob();
             const rawTitle = (payload.title || '试卷').trim();
             const safeTitle = rawTitle.replace(/[/\\?%*:|"<>]/g, '_') || '试卷';
@@ -4638,7 +4572,6 @@
 
             if (res.ok) {
                 document.getElementById('paperCompileErrorPanel')?.remove();
-                rememberPaperExportPreflight(res);
                 const blob = await res.blob();
                 const rawTitle = (window.PaperStore.meta.title || '试卷').trim();
                 const safeTitle = rawTitle.replace(/[/\\?%*:|"<>]/g, '_') || '试卷';
@@ -5097,7 +5030,7 @@
                     body: JSON.stringify({
                         title: paper.title,
                         subtitle: paper.subtitle,
-                        paper_type: normalizePaperTemplate(paper.paper_type),
+                        paper_type: paper.paper_type === 'exam_19' ? 'exam_19' : normalizePaperTemplate(paper.paper_type),
                         section_order: normalizeSectionOrder(paper.section_order),
                         show_notice: paper.show_notice !== false,
                         show_secret: paper.show_secret !== false,
@@ -5723,23 +5656,35 @@
         });
     }
 
+    function paperStemWithoutNumber(source) {
+        if (typeof stripSourceAttributionComment === 'function') source = stripSourceAttributionComment(source);
+        return source.replace(/^\s*(?:[0-9０-９]{1,3}(?:\\?\.(?![0-9０-９])|[．](?![0-9０-９])|[、。])|第[ \t]*[0-9０-９]{1,3}[ \t]*题(?:[ \t]*[：:、．.]|(?=\s)))\s*(?=\S)/u, '');
+    }
+
     function paperContentReferenceContext(source, qid) {
         if (!window.PaperStore || !window.PaperStore.questionsMap) return null;
         const question = window.PaperStore.questionsMap[qid];
         const original = String(question && question.content || '');
         // Image extraction, choice cleanup and split options can change offsets.
-        // Only a proved prefix keeps every original character at its position.
-        if (!source || !original.startsWith(source) || !window.QuestionReferenceTools) return null;
+        // Only a proved prefix of the stem keeps reference ranges intact.
+        const stem = paperStemWithoutNumber(original).trimStart();
+        if (!source || !stem.startsWith(source) || !window.QuestionReferenceTools) return null;
+        const offset = Array.from(original.slice(0, original.length - stem.length)).length;
         const checked = window.QuestionReferenceTools.prepare(original, {
             field: 'content', source: original,
             references: Array.isArray(question.question_references) ? question.question_references : []
         });
         const chars = Array.from(source);
-        const references = checked.entries.filter(entry => entry.reference.end <= chars.length)
+        const references = checked.entries.filter(entry =>
+            entry.reference.start >= offset && entry.reference.end <= offset + chars.length)
             .flatMap(entry => entry.members.map(member => ({
                 ...member.reference,
-                suffix: chars.slice(member.reference.end,
-                    member.reference.end + Array.from(member.reference.suffix || '').length).join('')
+                start: member.reference.start - offset,
+                end: member.reference.end - offset,
+                prefix: chars.slice(Math.max(0, member.reference.start - offset - Array.from(member.reference.prefix || '').length),
+                    member.reference.start - offset).join(''),
+                suffix: chars.slice(member.reference.end - offset,
+                    member.reference.end - offset + Array.from(member.reference.suffix || '').length).join('')
             })));
         const signature = JSON.stringify((question.question_references || []).filter(item => item.field === 'content'));
         return {
@@ -5753,7 +5698,7 @@
 
     function formatQuestionContentHtml(raw, qid = null, figAlign = 'right', embedInSolSpace = false, showControls = true, figSize = 'auto', imageLayouts = {}, paperParagraphs = false) {
         if (!raw) return embedInSolSpace ? { stemHtml: '', imgHtml: null } : '';
-        let html = String(raw).trim();
+        let html = paperStemWithoutNumber(String(raw)).trim();
         figAlign = figAlign || 'right';
         figSize = normalizeFigureSize(figSize);
 

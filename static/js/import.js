@@ -3735,6 +3735,39 @@
             applyZoom();
         };
 
+        function setPdfCropExpanded(expanded) {
+            const button = document.getElementById('pdfCropExpandBtn');
+            if (!button) return;
+            const dialog = document.getElementById('pdfCropModal').querySelector('.pdf-crop-dialog');
+            dialog.classList.toggle('is-expanded', expanded);
+            const label = expanded ? '恢复截图窗口大小' : '放大截图窗口';
+            button.setAttribute('aria-pressed', String(expanded));
+            button.setAttribute('aria-label', label);
+            button.title = label;
+            button.querySelector('i').className = expanded ? 'fa-solid fa-compress' : 'fa-solid fa-expand';
+            button.querySelector('span').textContent = expanded ? '恢复窗口' : '放大窗口';
+            fitPdfCropPage();
+        }
+
+        window.togglePdfCropExpanded = function() {
+            const button = document.getElementById('pdfCropExpandBtn');
+            setPdfCropExpanded(button?.getAttribute('aria-pressed') !== 'true');
+        };
+
+        function fitPdfCropPage() {
+            const canvas = document.getElementById('pdfCropCanvasWrapper');
+            const img = document.getElementById('pdfCropActiveImage');
+            if (!canvas?.clientWidth || !canvas.clientHeight || !img?.naturalWidth) return;
+            const padding = getComputedStyle(canvas);
+            const width = canvas.offsetWidth - parseFloat(padding.paddingLeft) - parseFloat(padding.paddingRight);
+            const height = canvas.offsetHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom);
+            const scale = Math.min(width / img.naturalWidth, height / img.naturalHeight);
+            if (scale <= 0) return;
+            baseWidth = img.naturalWidth * scale;
+            baseHeight = img.naturalHeight * scale;
+            applyZoom();
+        }
+
         function applyZoom() {
             const img = document.getElementById('pdfCropActiveImage');
             const container = document.getElementById('pdfCropImageContainer');
@@ -3743,6 +3776,8 @@
             
             const w = baseWidth * zoomFactor;
             const h = baseHeight * zoomFactor;
+            const previousWidth = parseFloat(container.style.width);
+            const previousHeight = parseFloat(container.style.height);
             
             img.style.width = `${w}px`;
             img.style.height = `${h}px`;
@@ -3756,7 +3791,16 @@
                 zoomText.textContent = `${Math.round(zoomFactor * 100)}%`;
             }
             
-            clearPdfCropSelection();
+            if (!isDrawing && rectWidth && rectHeight && previousWidth && previousHeight) {
+                rectLeft *= w / previousWidth;
+                rectTop *= h / previousHeight;
+                rectWidth *= w / previousWidth;
+                rectHeight *= h / previousHeight;
+                renderPdfCropSelection();
+            } else {
+                isDrawing = false;
+                clearPdfCropSelection();
+            }
         }
 
         function openPdfCropModalForQuestion(questionIndex, options = {}) {
@@ -3780,7 +3824,7 @@
             const lastTarget = window.pdfCropLastTargets?.get(question);
             const explicitField = ['content', 'answer_markdown'].includes(options.targetField) ? options.targetField : '';
             const targetField = replacement?.field || explicitField
-                || (lastTarget && lastTarget.value === snapshots[lastTarget.field] ? lastTarget.field : 'content');
+                || (lastTarget && lastTarget[lastTarget.field]?.value === snapshots[lastTarget.field] ? lastTarget.field : 'content');
             window.activePdfCropSession = {
                 serial: window.pdfCropSessionSerial = (window.pdfCropSessionSerial || 0) + 1,
                 taskId: window.currentPdfTaskId,
@@ -3805,8 +3849,6 @@
             };
             if (replacement) {
                 window.activePdfCropSession.selections[targetField] = {start: replacement.start || 0, end: replacement.end || 0};
-            } else if (!options.slotId && lastTarget && lastTarget.field === targetField && lastTarget.value === snapshots[targetField]) {
-                window.activePdfCropSession.selections[targetField] = {start: lastTarget.start, end: lastTarget.end};
             }
             configurePdfCropTarget(window.activePdfCropSession);
             renderPdfCropParts();
@@ -3815,7 +3857,7 @@
             zoomFactor = 1.0;
             baseWidth = 0;
             baseHeight = 0;
-            window.lastCropLoadedSrc = '';
+            setPdfCropExpanded(false);
             
             // Render sidebar page thumbnails
             renderPdfPagesThumbnails();
@@ -3823,13 +3865,11 @@
             // Setup drawing listeners FIRST to avoid load race conditions
             setupPdfCropDrawListeners();
             
-            // Load the first page (triggers src change and onload cleanly)
-            loadPdfCropPage(initialPageIndex);
-            
             // Show modal
             const modal = document.getElementById('pdfCropModal');
             modal.classList.remove('hidden');
             window.MathBankModal.open(modal, { onEscape: closePdfCropModal });
+            loadPdfCropPage(initialPageIndex);
             const openingSession = window.activePdfCropSession;
             setTimeout(() => {
                 if (window.activePdfCropSession !== openingSession || openingSession.closed) return;
@@ -3892,26 +3932,23 @@
             
             const img = document.getElementById('pdfCropActiveImage');
             const safePageUrl = window.MathBankSafe.safeImageUrl(window.pdfPageImages[pageIdx]);
-            img.src = safePageUrl || '';
-            
+            const canvas = document.getElementById('pdfCropCanvasWrapper');
+            if (canvas) canvas.scrollTop = canvas.scrollLeft = 0;
             clearPdfCropSelection();
+            img.src = safePageUrl || '';
+            if (img.complete) fitPdfCropPage();
         }
 
         function setupPdfCropDrawListeners() {
             const wrapper = document.getElementById('pdfCropCanvasWrapper');
-            if (!wrapper) return;
-            
-            // Recreate wrapper to drop old listeners clean
-            const newWrapper = wrapper.cloneNode(true);
-            wrapper.parentNode.replaceChild(newWrapper, wrapper);
-            
-            const activeWrapper = document.getElementById('pdfCropCanvasWrapper');
+            if (!wrapper || wrapper.dataset.drawBound) return;
+            wrapper.dataset.drawBound = 'true';
             const activeContainer = document.getElementById('pdfCropImageContainer');
             const activeOverlay = document.getElementById('pdfCropOverlayRect');
             const activeImg = document.getElementById('pdfCropActiveImage');
             
             // Bind trackpad pinch zoom
-            activeWrapper.addEventListener('wheel', (e) => {
+            wrapper.addEventListener('wheel', (e) => {
                 if (e.ctrlKey || e.metaKey) {
                     e.preventDefault();
                     const zoomSpeed = 0.03;
@@ -3925,39 +3962,28 @@
             }, { passive: false });
             
             // Bind image onload
-            activeImg.onload = function() {
-                if (baseWidth === 0 || activeImg.src !== window.lastCropLoadedSrc) {
-                    // Reset style to read original viewport-fitted size
-                    activeImg.style.width = '';
-                    activeImg.style.height = '';
-                    activeImg.style.maxWidth = '';
-                    activeImg.style.maxHeight = '';
-                    
-                    baseWidth = activeImg.clientWidth || 600;
-                    baseHeight = activeImg.clientHeight || 800;
-                    window.lastCropLoadedSrc = activeImg.src;
-                }
-                applyZoom();
-            };
+            activeImg.addEventListener('load', fitPdfCropPage);
+            if (typeof ResizeObserver !== 'undefined') {
+                new ResizeObserver(fitPdfCropPage).observe(wrapper);
+            } else {
+                window.addEventListener('resize', fitPdfCropPage);
+            }
             
             // Bind drawing select listeners
             activeContainer.addEventListener('mousedown', (e) => {
-                if (e.button !== 0) return; // Only left click
+                if (e.button !== 0 || window.activePdfCropSession?.submitting || !activeImg.complete || !activeImg.naturalWidth) return;
                 isDrawing = true;
                 
                 const rect = activeContainer.getBoundingClientRect();
-                startX = e.clientX - rect.left;
-                startY = e.clientY - rect.top;
+                startX = (e.clientX - rect.left) * parseFloat(activeContainer.style.width) / rect.width;
+                startY = (e.clientY - rect.top) * parseFloat(activeContainer.style.height) / rect.height;
                 
                 rectLeft = startX;
                 rectTop = startY;
                 rectWidth = 0;
                 rectHeight = 0;
                 
-                activeOverlay.style.left = `${rectLeft}px`;
-                activeOverlay.style.top = `${rectTop}px`;
-                activeOverlay.style.width = '0px';
-                activeOverlay.style.height = '0px';
+                renderPdfCropSelection();
                 activeOverlay.classList.remove('hidden');
                 
                 e.preventDefault();
@@ -3967,21 +3993,19 @@
                 if (!isDrawing) return;
                 
                 const rect = activeContainer.getBoundingClientRect();
-                let currentX = e.clientX - rect.left;
-                let currentY = e.clientY - rect.top;
+                const width = parseFloat(activeContainer.style.width), height = parseFloat(activeContainer.style.height);
+                let currentX = (e.clientX - rect.left) * width / rect.width;
+                let currentY = (e.clientY - rect.top) * height / rect.height;
                 
-                currentX = Math.max(0, Math.min(currentX, rect.width));
-                currentY = Math.max(0, Math.min(currentY, rect.height));
+                currentX = Math.max(0, Math.min(currentX, width));
+                currentY = Math.max(0, Math.min(currentY, height));
                 
                 rectLeft = Math.min(startX, currentX);
                 rectTop = Math.min(startY, currentY);
                 rectWidth = Math.abs(startX - currentX);
                 rectHeight = Math.abs(startY - currentY);
                 
-                activeOverlay.style.left = `${rectLeft}px`;
-                activeOverlay.style.top = `${rectTop}px`;
-                activeOverlay.style.width = `${rectWidth}px`;
-                activeOverlay.style.height = `${rectHeight}px`;
+                renderPdfCropSelection();
             });
             
             window.addEventListener('mouseup', () => {
@@ -3997,7 +4021,17 @@
             });
         }
 
+        function renderPdfCropSelection() {
+            const overlay = document.getElementById('pdfCropOverlayRect');
+            if (!overlay) return;
+            overlay.style.left = `${rectLeft}px`;
+            overlay.style.top = `${rectTop}px`;
+            overlay.style.width = `${rectWidth}px`;
+            overlay.style.height = `${rectHeight}px`;
+        }
+
         function clearPdfCropSelection() {
+            isDrawing = false;
             const overlay = document.getElementById('pdfCropOverlayRect');
             if (overlay) {
                 overlay.classList.add('hidden');
@@ -4087,16 +4121,15 @@
         }
 
         function submitPdfCropCoordinates(addToQueue = false) {
-            const img = document.getElementById('pdfCropActiveImage');
             const container = document.getElementById('pdfCropImageContainer');
-            
-            // Adjust coords relative to base (un-zoomed) dimensions
             const containerRect = container.getBoundingClientRect();
-            
-            const xmin = (rectLeft / containerRect.width) * 100.0;
-            const ymin = (rectTop / containerRect.height) * 100.0;
-            const xmax = ((rectLeft + rectWidth) / containerRect.width) * 100.0;
-            const ymax = ((rectTop + rectHeight) / containerRect.height) * 100.0;
+            const width = parseFloat(container.style.width) || containerRect.width;
+            const height = parseFloat(container.style.height) || containerRect.height;
+            const percent = (offset, size) => Math.max(0, Math.min(100, offset / size * 100));
+            const xmin = percent(rectLeft, width);
+            const ymin = percent(rectTop, height);
+            const xmax = percent(rectLeft + rectWidth, width);
+            const ymax = percent(rectTop + rectHeight, height);
             
             const confirmBtn = document.getElementById('pdfCropConfirmBtn');
             const cropSession = window.activePdfCropSession || {
@@ -4137,9 +4170,7 @@
             cropSession.submitting = true;
             renderPdfCropParts();
             const fieldControl = document.getElementById('pdfCropTargetField');
-            const positionControl = document.getElementById('pdfCropTargetText');
             if (fieldControl) fieldControl.disabled = true;
-            if (positionControl) positionControl.disabled = true;
             confirmBtn.disabled = true;
             confirmBtn.innerHTML = '<i class="fa-solid fa-spinner animate-spin"></i><span>正在裁剪...</span>';
             
@@ -4149,7 +4180,6 @@
                 renderPdfCropParts();
                 confirmBtn.disabled = false;
                 if (fieldControl) fieldControl.disabled = !!cropSession.replacement;
-                if (positionControl) positionControl.disabled = !!cropSession.replacement;
                 showToast('当前框选尚未添加，请先点击「添加截图，继续下一页」。', 'info');
                 return;
             }
@@ -4291,7 +4321,6 @@
                 cropSession.submitting = false;
                 renderPdfCropParts();
                 if (fieldControl) fieldControl.disabled = !!cropSession.replacement || !!cropSession.cropParts?.length;
-                if (positionControl) positionControl.disabled = !!cropSession.replacement;
                 if (!cropSession.closed) confirmBtn.disabled = !cropSession.cropParts?.length && !(rectWidth > 15 && rectHeight > 15);
                 confirmBtn.innerHTML = '<i class="fa-solid fa-crop-simple mr-1.5"></i><span>'
                     + (cropSession.cropParts?.length ? '拼合并插入' : cropSession.reidentify ? '重新识别并更新' : cropSession.replacement ? '确认替换此图' : '确认截取配图') + '</span>';
@@ -4355,9 +4384,7 @@
         function pdfCropTargetSelection(session) {
             if (session.replacement) return {start: session.replacement.start || 0, end: session.replacement.end || 0};
             const value = session.snapshots?.[session.targetField] || '';
-            const control = document.getElementById('pdfCropTargetText');
-            const chosen = control && control.dataset.targetField === session.targetField
-                ? {start: control.selectionStart, end: control.selectionEnd} : session.selections?.[session.targetField];
+            const chosen = session.selections?.[session.targetField];
             const clamp = number => Number.isSafeInteger(number) ? Math.max(0, Math.min(number, value.length)) : value.length;
             return {start: clamp(chosen?.start), end: clamp(chosen?.end)};
         }
@@ -4379,10 +4406,8 @@
         function configurePdfCropTarget(session, nextField) {
             if (session.submitting) return;
             if ((session.replacement || session.cropParts?.length) && nextField) return;
-            const control = document.getElementById('pdfCropTargetText');
             const select = document.getElementById('pdfCropTargetField');
             if (nextField && ['content', 'answer_markdown'].includes(nextField)) {
-                session.selections[session.targetField] = pdfCropTargetSelection(session);
                 session.targetField = nextField;
             }
             const value = session.snapshots[session.targetField];
@@ -4405,25 +4430,26 @@
                     if (markers.length === 1) anchor = markers[0][0];
                 }
                 const index = anchor ? value.indexOf(anchor) : -1;
+                const remembered = !session.slotId && window.pdfCropLastTargets?.get(session.question)?.[session.targetField];
                 session.selections[session.targetField] = index >= 0 && value.indexOf(anchor, index + anchor.length) < 0
-                    ? {start: index, end: index + anchor.length} : {start: value.length, end: value.length};
+                    ? {start: index, end: index + anchor.length}
+                    : remembered && remembered.value === value
+                        ? {start: remembered.start, end: remembered.end} : {start: value.length, end: value.length};
             }
             if (select) {
                 select.disabled = !!session.replacement;
                 select.value = session.targetField;
                 select.onchange = () => configurePdfCropTarget(session, select.value);
             }
-            if (control) {
-                control.disabled = !!session.replacement;
-                control.value = value;
-                control.dataset.targetField = session.targetField;
-                const selection = session.selections[session.targetField];
-                control.setSelectionRange(selection.start, selection.end);
-            }
             const hint = document.getElementById('pdfCropTargetHint');
-            if (hint) hint.textContent = session.replacement
-                ? '本次只替换点中的这一处插图。取消或裁剪失败会保留原图；确认后请检查图形及标注是否完整。'
-                : '仅替换选中的待补图标记或已有图片；没有选中标记时，在光标处插入，后面的解答保持原位。';
+            if (hint) {
+                const {start, end} = pdfCropTargetSelection(session);
+                const selected = value.slice(start, end);
+                hint.textContent = session.replacement ? '从原页框选，确认后替换所选图片。'
+                    : selected.startsWith('[插图待补') ? '截图将填入已定位的待补图位置。'
+                    : selected.startsWith('![') ? '截图将应用到题卡选中的图片引用。'
+                    : start < value.length ? '截图将插入题卡上次的光标位置。' : '截图将插入所选字段末尾。';
+            }
             const preview = document.getElementById('pdfCropReplacementPreview');
             if (preview) {
                 preview.hidden = !session.replacement;
@@ -4431,10 +4457,6 @@
                 if (session.replacement) image.src = session.replacement.path;
                 else image.removeAttribute('src');
             }
-            const instructions = document.getElementById('pdfCropTargetInstructions');
-            if (instructions) instructions.textContent = session.replacement
-                ? `正在替换${session.targetField === 'answer_markdown' ? '答案与解析' : '题干'}中的${session.replacement.attachment ? '附件图' : '插图'}。请在下方原 PDF 页面重新框选，也可从左侧切换原页。`
-                : '在下方原文中点击需要插图的位置，再在原页上框选。选中的待补图标记会被原位替换。';
             const label = document.getElementById('pdfCropTargetLabel');
             if (label) label.textContent = session.replacement ? '替换位置（已锁定）' : '截图插入位置';
             const confirm = document.getElementById('pdfCropConfirmBtn');
@@ -4442,8 +4464,7 @@
                 + (session.replacement ? '确认替换此图' : '确认截取配图') + '</span>';
             if (session.reidentify) {
                 if (label) label.textContent = '重新识别并替换的字段';
-                if (instructions) instructions.textContent = '选择题干或答案，在原页框选该字段的完整区域，然后重新识别。跨页题请逐页识别后在题卡内合并内容。';
-                if (hint) hint.textContent = '将重新调用识图服务，成功后替换所选字段。识别期间修改题卡会保留当前编辑。';
+                if (hint) hint.textContent = '框选该字段的完整区域，确认后重新识别。';
                 if (confirm) confirm.textContent = '重新识别并更新';
             }
         }
@@ -7145,8 +7166,11 @@
                 if (pendingScreenshot) pendingScreenshot.hidden = Boolean(ansInput.value.trim());
                 if (!window.pdfCropLastTargets) window.pdfCropLastTargets = new WeakMap();
                 [[textInput, 'content'], [ansInput, 'answer_markdown']].forEach(([input, field]) => {
-                    const rememberPosition = () => window.pdfCropLastTargets.set(q, {field, value: input.value,
-                        start: input.selectionStart, end: input.selectionEnd});
+                    const rememberPosition = () => {
+                        const targets = window.pdfCropLastTargets.get(q) || {};
+                        window.pdfCropLastTargets.set(q, {...targets, field,
+                            [field]: {value: input.value, start: input.selectionStart, end: input.selectionEnd}});
+                    };
                     for (const eventName of ['focus', 'click', 'select', 'keyup', 'input']) input.addEventListener(eventName, rememberPosition);
                 });
                 
