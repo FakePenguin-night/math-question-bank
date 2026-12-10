@@ -44,7 +44,7 @@ from mathbank.word_math import (
 from mathbank.question_assets import _mask_literals, image_reference_spans
 from mathbank.paper_layout import (
     SHANGHAI_SCORES, SHANGHAI_TEMPLATE, SOLUTION_LINE_CM, item_solution_space_cm,
-    shanghai_section_details, solution_space_line_count,
+    paper_figure_alignment, shanghai_section_details, solution_space_line_count,
 )
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS, WORD_CONVERSION_TIMEOUT_SECONDS
 
@@ -1571,8 +1571,8 @@ class WordExamBuilder:
         except Exception:
             return False
 
-    def add_question(self, item: PreparedQuestion, number: int) -> None:
-        align = item.question.get("figure_align") or "right"
+    def add_question(self, item: PreparedQuestion, number: int, paper_type: str) -> None:
+        align = paper_figure_alignment(item.question, paper_type)
         usable_images = [path for path in item.images if path.exists()]
         image_layouts = normalize_image_layouts(item.question.get("image_layouts", {}), item.question.get("content", ""))
         preserve_inline_images = bool(IMAGE_PATTERN.search(item.stem))
@@ -2410,7 +2410,7 @@ def build_word_document(
             builder.add_section_heading(q_type, items, paper_type, section_index, labels, start_number=current)
         for item in items:
             number_by_object[id(item)] = current
-            builder.add_question(item, current)
+            builder.add_question(item, current, paper_type)
             current += 1
         if paper_type != "exam_19":
             next_number = current

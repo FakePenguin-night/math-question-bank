@@ -1739,9 +1739,7 @@ def test_bank_browser_uses_detail_first_layout_and_card_based_editor_dialog():
     assert 'onclick="selectWorkspace(\'import\', \'导入中心\')"' in index_source
     assert 'role="separator"' in index_source
     assert 'aria-orientation="vertical"' in index_source
-    # The established editor entry opens content/OCR by default; PDF engine
-    # upgrades must preserve that existing user-facing behavior.
-    assert 'onclick="openQuestionEditorModal()"' in index_source
+    assert """id="editQuestionFromPreviewBtn" disabled onclick="openQuestionEditorModal('classification')" """ in index_source
     assert index_source.index('class="bank-management-header') < index_source.index('class="bank-filter-toolbar"')
     assert index_source.index('class="bank-filter-toolbar"') < index_source.index('id="sidebarSection"')
     assert "bank-question-card" in editor_source

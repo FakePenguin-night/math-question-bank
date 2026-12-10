@@ -12,6 +12,17 @@ SHANGHAI_COUNTS = {kind: len(scores) for kind, scores in SHANGHAI_SCORES.items()
 SHANGHAI_QUESTION_COUNT = sum(SHANGHAI_COUNTS.values())
 
 
+def paper_figure_alignment(question: dict, paper_type: str) -> str:
+    default = "bottom_right" if paper_type in {SHANGHAI_TEMPLATE, "exam", "quiz"} else "right"
+    custom = question.get("custom_figure_align")
+    if custom in ("right", "bottom_left", "center", "bottom_right"):
+        return custom
+    alignment = question.get("figure_align")
+    if alignment and (alignment != "right" or question.get("figure_align_custom") or custom):
+        return alignment
+    return default
+
+
 def shanghai_section_details(kind, scores, start):
     label, instruction = {
         "fill_in_blank": ("填空题", "请在答题纸相应编号的空格内填写结果。"),

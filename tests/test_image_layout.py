@@ -79,6 +79,28 @@ def test_mixed_latex_preserves_order_and_independent_size(paper_type):
     assert tex.count('{a.png}') == tex.count('{b.png}') == 1
 
 
+@pytest.mark.parametrize('paper_type', ['exam_shanghai', 'exam', 'quiz'])
+@pytest.mark.parametrize('custom', [False, True])
+def test_paper_figure_below_stem_unless_wrap_explicitly_selected(tmp_path, paper_type, custom):
+    Image.new('RGB', (320, 160), 'white').save(tmp_path / 'a.png')
+    q = dict(id=1, question_type='fill_in_blank', content=f'题干正文\n\n{A}',
+             image_paths=['/static/uploads/a.png'], figure_align='right', figure_align_custom=custom)
+    items = [{'question': q, 'score': 4}]
+    tex = build_latex_document('配图测试', '', paper_type, items)
+    data, _ = build_word_document('配图测试', '', paper_type, items, uploads_dir=tmp_path)
+    doc = Document(BytesIO(data))
+    paragraphs = doc.paragraphs
+    stem = next(p for p in paragraphs if '题干正文' in p.text)
+    if custom:
+        assert stem._p.xpath('.//wp:anchor')
+        assert r'\begin{minipage}' in tex
+    else:
+        assert tex.index('题干正文') < tex.index(r'\begin{flushright}') < tex.index('{a.png}')
+        figure = next(p for p in paragraphs if p._p.xpath('.//wp:inline'))
+        assert paragraphs.index(figure) > paragraphs.index(stem)
+        assert figure.alignment == 2
+
+
 def _four_image_options():
     return r'选择正确图象。\begin{choices}' + ''.join(
         rf'\item ![](/static/uploads/option_{label}.png)' for label in 'ABCD'

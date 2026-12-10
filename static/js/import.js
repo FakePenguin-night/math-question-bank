@@ -7098,8 +7098,13 @@
                         </div>
 
                         <!-- Right Side: Realtime KaTeX Previews -->
-                        <div class="border border-slate-200 rounded-xl bg-slate-50/60 p-3 overflow-y-auto max-h-56 space-y-2.5 text-xs font-serif leading-relaxed custom-scrollbar flex flex-col justify-start relative select-text">
-                            <span class="absolute top-2 right-2 text-[8px] font-bold text-slate-400 bg-white/80 px-1.5 py-0.5 rounded border tracking-wider select-none">实时渲染</span>
+                        <div class="border border-slate-200 rounded-xl bg-slate-50/60 p-3 overflow-y-auto max-h-56 space-y-2.5 text-xs font-serif leading-relaxed custom-scrollbar flex flex-col justify-start select-text">
+                            <div class="flex flex-wrap items-center justify-between gap-2 font-sans shrink-0">
+                                <span class="text-[10px] font-semibold text-slate-500">实时渲染</span>
+                                <button type="button" class="card-a4-preview-btn glass-btn rounded-lg px-2.5 py-1.5 text-xs whitespace-nowrap" aria-haspopup="dialog">
+                                    <i class="fa-regular fa-file-lines mr-1" aria-hidden="true"></i>A4 紧凑预览
+                                </button>
+                            </div>
                             <div class="card-content-preview border-b border-slate-200/60 pb-2 text-slate-800"></div>
                             <div class="card-answer-preview text-slate-700"></div>
                         </div>
@@ -7162,6 +7167,20 @@
                 // Set up preview
                 const textInput = card.querySelector('.card-content-textarea');
                 const ansInput = card.querySelector('.card-answer-textarea');
+                const assets = window.MathBankImageAssets;
+                const originalImages = [...assets.collect(textInput.value), ...assets.collect(ansInput.value)];
+                card.querySelector('.card-a4-preview-btn').addEventListener('click', () => {
+                    if (parsedQuestionsData[index] !== q) return;
+                    const current = new Set([...assets.collect(textInput.value), ...assets.collect(ansInput.value)]);
+                    const removed = new Set([...originalImages, ...assets.collect(q.content), ...assets.collect(q.answer_markdown)]
+                        .filter(path => !current.has(path)));
+                    showQuestionCompactPreview({
+                        ...q,
+                        content: textInput.value,
+                        answer_markdown: ansInput.value,
+                        image_paths: q.image_paths.filter(path => !removed.has(window.MathBankSafe.safeImageUrl(path))),
+                    }, {title: `第 ${index + 1} 题 · A4 紧凑预览`});
+                });
                 const pendingScreenshot = card.querySelector('.card-answer-screenshot-pending');
                 if (pendingScreenshot) pendingScreenshot.hidden = Boolean(ansInput.value.trim());
                 if (!window.pdfCropLastTargets) window.pdfCropLastTargets = new WeakMap();

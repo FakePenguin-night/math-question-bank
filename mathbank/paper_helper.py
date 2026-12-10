@@ -12,7 +12,7 @@ from .export_preflight import assert_tex_image_files
 from .fillin import normalize_fillin_math_wrappers
 from .paper_layout import (
     PAPER_TYPOGRAPHY_BP, SHANGHAI_SCORES, SHANGHAI_TEMPLATE, SOLUTION_LINE_BP,
-    item_solution_space_cm, shanghai_section_details, solution_space_line_count,
+    item_solution_space_cm, paper_figure_alignment, shanghai_section_details, solution_space_line_count,
 )
 
 from .content_locks import _reference_literal_ranges
@@ -1296,15 +1296,7 @@ def build_latex_document(
             env_name = "problem" if written_type else "question"
             points_arg = f"[points = {q_score}]" if written_type and not (is_practice or is_quiz) else ""
 
-            default_fig_align = "bottom_right" if paper_type == "quiz" else "right"
-            fig_align = q.get("figure_align")
-            if not fig_align or (
-                paper_type == "quiz"
-                and fig_align == "right"
-                and not q.get("figure_align_custom")
-                and not q.get("custom_figure_align")
-            ):
-                fig_align = default_fig_align
+            fig_align = paper_figure_alignment(q, paper_type)
             # 多张插图且原设定为右侧时，默认自动优化为下方居中 (center)
             if len(figure_specs) > 1 and fig_align == "right":
                 fig_align = "center"

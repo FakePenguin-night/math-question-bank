@@ -2072,6 +2072,24 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
         function openQuestionCompactPreview() {
             const button = document.getElementById('questionCompactPreviewBtn');
             if (questionCompactPreview || !button || button.disabled || activeSidebarTab !== 'bank') return;
+            const content = document.getElementById('editContent').value;
+            const answer = document.getElementById('editAnswerMarkdown').value;
+            showQuestionCompactPreview({
+                content,
+                answer_markdown: answer,
+                review: document.getElementById('editReview').value,
+                image_paths: uploadedImages,
+                image_layouts: FigureLayoutState.imageLayouts,
+                content_tikz_assets: TikzState.contentAssets,
+                answer_tikz_assets: TikzState.answerAssets,
+            }, {
+                stemReferenceContext: window.QuestionReferenceState.context('content', content),
+                answerReferenceContext: window.QuestionReferenceState.context('answer_markdown', answer),
+            });
+        }
+
+        function showQuestionCompactPreview(question, {title = 'A4 紧凑预览', stemReferenceContext, answerReferenceContext} = {}) {
+            if (questionCompactPreview) return;
             const modal = document.getElementById('questionCompactPreviewModal');
             const session = {
                 stage: document.getElementById('questionCompactStage'),
@@ -2080,29 +2098,34 @@ window.visualViewport?.addEventListener('scroll', repositionKnowledgePointPicker
                 flow: document.getElementById('questionCompactFlow'),
                 index: 0
             };
-            const content = document.getElementById('editContent').value;
-            const answer = document.getElementById('editAnswerMarkdown').value;
-            const review = document.getElementById('editReview').value;
+            const {content, answer_markdown: answer, review} = question;
+            const contentAssets = Array.isArray(question.content_tikz_assets) ? question.content_tikz_assets : [];
+            const answerAssets = Array.isArray(question.answer_tikz_assets) ? question.answer_tikz_assets : [];
+            const safeImageUrl = window.MathBankSafe.safeImageUrl;
+            const privatePaths = new Set([question.tikz_reference_image_path,
+                ...[...contentAssets, ...answerAssets].map(asset => asset?.reference_image_path)
+            ].map(safeImageUrl).filter(Boolean));
             const stem = document.getElementById('questionCompactStem');
             const analysis = document.getElementById('questionCompactAnswer');
+            document.getElementById('questionCompactPreviewTitle').textContent = title;
             questionCompactPreview = session;
             modal.classList.remove('hidden');
             window.MathBankModal.open(modal, {onEscape: closeQuestionCompactPreview});
             renderQuestionPreviewContent(stem, content, {
-                imageLayouts: FigureLayoutState.imageLayouts,
-                referenceContext: window.QuestionReferenceState.context('content', content)
+                imageLayouts: question.image_layouts,
+                referenceContext: stemReferenceContext
             });
-            const privatePaths = new Set(TikzState.referencePaths());
-            const stemPaths = window.MathBankImageAssets.withoutReviewOnly(uploadedImages, content, answer, review);
-            const answerPaths = new Set(window.collectAnswerImagePaths(answer));
-            const stemImages = [...stemPaths.filter(path => !answerPaths.has(path)),
-                ...TikzState.contentAssets.map(asset => asset.image_path)].filter(path => !privatePaths.has(path));
+            const stemPaths = window.MathBankImageAssets.withoutReviewOnly(question.image_paths, content, answer, review);
+            const answerPaths = new Set([...window.collectAnswerImagePaths(answer), ...answerAssets.map(asset => safeImageUrl(asset?.image_path))]);
+            const stemImages = [...stemPaths, ...contentAssets.map(asset => safeImageUrl(asset?.image_path))]
+                .filter(path => !answerPaths.has(path) && !privatePaths.has(path));
             appendReadOnlyQuestionImages(stem, stemImages, '题干配图');
             const standaloneFigures = stem.querySelectorAll(':scope > img, :scope > div[class*="mb-inline-image-align-"]');
             stem.append(...standaloneFigures);
             window.renderReadOnlyQuestionAnswer(analysis, {
-                answer_markdown: answer, answer_tikz_assets: TikzState.answerAssets
-            }, window.QuestionReferenceState.context('answer_markdown', answer));
+                answer_markdown: answer, image_layouts: question.image_layouts,
+                answer_tikz_assets: answerAssets.filter(asset => !privatePaths.has(safeImageUrl(asset?.image_path)))
+            }, answerReferenceContext);
             const hasAnalysisText = Boolean(analysis.textContent.trim());
             const hasAnalysisImage = Boolean(analysis.querySelector('img'));
             analysis.classList.toggle('question-compact-answer-screenshot', hasAnalysisImage && !hasAnalysisText);

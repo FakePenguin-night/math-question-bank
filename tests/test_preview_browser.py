@@ -170,6 +170,41 @@ def test_question_detail_compact_preview_preserves_a4_and_paginates(browser):
         browser.evaluate("closeQuestionCompactPreview(); true")
 
 
+def test_import_card_compact_preview_uses_current_fields(browser):
+    browser.command("set", "viewport", "390", "844")
+    browser.evaluate(r"""
+        (() => {
+            selectWorkspace('import', '导入中心');
+            replaceParsedQuestions([
+                {content:'识别稿', answer_markdown:'旧解析', image_paths:[], question_type:'detailed_answer'},
+                {content:'另一道题', answer_markdown:'', image_paths:[], question_type:'fill_in_blank'}
+            ]);
+            renderParsedQuestionsList(parsedQuestionsData, {saveDraft:false});
+            document.getElementById('importPlaceholder').classList.add('hidden');
+            document.getElementById('parsedQuestionsWrapper').classList.remove('hidden');
+            return true;
+        })()
+    """)
+    browser.command("fill", "#parsed-card-0 .card-content-textarea", "核对 $x^2$ 的结果。")
+    browser.command("fill", "#parsed-card-0 .card-answer-textarea", "修订后的解析")
+    first = "#parsed-card-0 .card-a4-preview-btn"
+    browser.command("click", first)
+    try:
+        assert browser.evaluate("questionCompactPreviewTitle.textContent.includes('第 1 题')")
+        assert browser.evaluate("!!questionCompactStem.querySelector('.katex')")
+        assert browser.evaluate("questionCompactAnswer.textContent.trim()") == "修订后的解析"
+        assert browser.evaluate("questionCompactSheet.offsetWidth===794 && parseFloat(questionCompactSheet.style.zoom)<0.6")
+        browser.command("press", "Escape")
+        assert browser.evaluate("document.activeElement.matches('#parsed-card-0 .card-a4-preview-btn')")
+
+        browser.command("click", "#parsed-card-1 .card-a4-preview-btn")
+        assert browser.evaluate("questionCompactPreviewTitle.textContent.includes('第 2 题')")
+        assert browser.evaluate("questionCompactStem.textContent.trim()") == "另一道题"
+        assert browser.evaluate("questionCompactAnswer.textContent.trim()") == "暂无解析。"
+    finally:
+        browser.evaluate("closeQuestionCompactPreview(); true")
+
+
 def test_association_switching_and_real_unsaved_changes(browser, tmp_path):
     browser.command("set", "viewport", "1600", "1100")
     ids = browser.evaluate(r"""
@@ -212,6 +247,7 @@ def test_association_switching_and_real_unsaved_changes(browser, tmp_path):
         ))
         assert not browser.evaluate("!!document.getElementById('unsavedChangesModalTitle')")
         browser.command("click", "#editQuestionFromPreviewBtn")
+        assert browser.evaluate("editorSection.dataset.panel") == "classification"
         browser.command("click", '[data-editor-panel-target="answer"]')
 
     open_question(first, '')

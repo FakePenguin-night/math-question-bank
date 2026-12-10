@@ -222,8 +222,8 @@
         } catch (e) { }
     }
 
-    function getQuestionFigAlign(q) {
-        const defaultAlign = (window.PaperStore.meta.paper_type === 'quiz') ? 'bottom_right' : 'right';
+    function getQuestionFigAlign(q, paperType = window.PaperStore.meta.paper_type) {
+        const defaultAlign = ['exam_shanghai', 'exam', 'quiz'].includes(paperType) ? 'bottom_right' : 'right';
         if (!q) return defaultAlign;
         if (q.custom_figure_align) return q.custom_figure_align;
         if (q.figure_align_custom && ['right', 'bottom_left', 'center', 'bottom_right'].includes(q.figure_align)) {
@@ -5011,12 +5011,13 @@
             const data = await res.json();
             if (data.status === 'success' && data.data) {
                 const paper = data.data;
+                const paperType = paper.paper_type === 'exam_19' ? 'exam_19' : normalizePaperTemplate(paper.paper_type);
                 const cartQuestions = (paper.questions || []).map(item => ({
                     id: item.id,
                     score: item.score,
                     solution_space_lines: item.solution_space_lines,
                     solution_space: item.solution_space ?? paper.solution_space_default,
-                    figure_align: getQuestionFigAlign(item.question),
+                    figure_align: getQuestionFigAlign(item.question, paperType),
                     figure_align_custom: Boolean(item.question.figure_align_custom || item.question.custom_figure_align),
                     figure_size: getQuestionFigSize(item.question)
                 }));
@@ -5030,7 +5031,7 @@
                     body: JSON.stringify({
                         title: paper.title,
                         subtitle: paper.subtitle,
-                        paper_type: paper.paper_type === 'exam_19' ? 'exam_19' : normalizePaperTemplate(paper.paper_type),
+                        paper_type: paperType,
                         section_order: normalizeSectionOrder(paper.section_order),
                         show_notice: paper.show_notice !== false,
                         show_secret: paper.show_secret !== false,

@@ -622,6 +622,7 @@ def test_word_export_maps_detached_figure_size_and_preserves_aspect_ratio(
         "content": "尺寸测试\n\n![插图](/static/uploads/sized-figure.png)",
         "image_paths": ["/static/uploads/sized-figure.png"],
         "figure_align": figure_align,
+        "figure_align_custom": True,
     }
     if figure_size is not None:
         question["figure_size"] = figure_size
