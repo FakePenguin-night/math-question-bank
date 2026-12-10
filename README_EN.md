@@ -139,7 +139,7 @@ flowchart LR
 
 ## 🚀 Quick Start
 
-**Version and downloads (verified 2026-11-25)**: Source version **3.1.1** fixes where screenshots are inserted when pasted into the solution editor and improves TikZ spatial projection and point-label placement. The latest official GitHub portable download is [**V3.1.1**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1), published on **November 23, 2026** (China Standard Time).
+The source reports app version **3.1.1**. The official upstream portable packages are available on the [**V3.1.1 release page**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1).
 
 ### 📦 Option 1: Download Portable Package (Recommended for Teachers)
 
@@ -154,24 +154,54 @@ Both launchers check Python and required packages, and open an already-running M
 
 ### 💻 Option 2: Run from Source
 
-1. **Clone Repository**:
-   ```bash
-   git clone https://github.com/JudgePeach/math-question-bank.git
-   cd math-question-bank
-   ```
+Use the clone URL below to install this fork's `main` with its additional features. The V3.1.1 ZIP files above contain the official upstream release.
 
-2. **Install Dependencies** (Python 3.10+ required):
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
-   For development or tests, use `python -m pip install -r requirements-dev.txt`. Versions are locked; run the tests and `python -m pip check` when upgrading them.
+#### Requirements and versions
 
-3. **Launch Service**:
-   * **Mac Users**: Double-click **`启动题库系统.command`**
-   * **Windows Users**: Double-click **`启动题库系统.bat`**
-   * **CLI Start**: Run `python -m uvicorn main:app --reload`, open browser at `http://127.0.0.1:8000`
+| Component | Requirement |
+| --- | --- |
+| Windows source install | Windows 10/11 x64 with 64-bit CPython available as `python`, `python3`, or `py`. |
+| macOS source or portable install | Intel (x86_64) or Apple silicon (arm64) with a CPython build that matches your macOS version and processor. |
+| Python | The launchers require 3.10 or newer. For a new source install, 3.13.x is a tested choice (3.13.14 on this machine). CI config covers Python 3.10, 3.14, and a separate Windows 3.11 test job. The Windows packaging script pins CPython 3.10.11 and app-local VC++ runtime 14.51.36247. |
+| Python packages | Install the complete lock in [requirements.txt](requirements.txt). Key versions are FastAPI 0.141.1, Uvicorn 0.52.1, SQLAlchemy 2.0.51, PyMuPDF 1.28.2, and python-docx 1.2.0. Python 3.10 uses Pillow 12.3.0, and Python 3.11 or newer uses Pillow 13.0.0. |
+| Browser and database | Open the local app in a recent Chrome or Edge. SQLite comes with the Python environment. Node.js 22 is used for JavaScript checks during development. |
+| High-quality PDF and TikZ (optional) | Install TeX Live, MacTeX, or MiKTeX with XeLaTeX on your `PATH` and check `xelatex --version`. TeX Live 2026 was verified on this machine. Browser printing and LaTeX source export work without XeLaTeX. |
+| Editable Word equations (optional) | The app uses an existing Pandoc if available. On first export, it can install its pinned Pandoc 3.10.2 after confirmation. |
 
-   **V3.0.3 launchers**: The launchers default to port 8000 and reuse a running service from this project directory. If an older service remains after an update, they open it or ask you to close it normally from its original page before restarting. If another application occupies the port, the launcher suggests an available port and switches and remembers it only after an explicit `y`; later launches prefer that address. `MATHBANK_PORT` can select a fixed port; direct Uvicorn commands still require `--port`. Browser drafts, the question basket, and unsaved paper information are stored separately for each address. Changing ports does not migrate them; the originals remain in the original browser and address. Save your work before switching.
+#### Installation and launch
+
+```bash
+git clone https://github.com/FakePenguin-night/math-question-bank.git
+cd math-question-bank
+```
+
+After installing Python, double-click `启动题库系统.bat` on Windows or `启动题库系统.command` on macOS. Keep the computer online while the launcher creates the project virtual environment and installs dependencies. For a manual install, run the commands for your system.
+
+**Windows PowerShell**
+
+```powershell
+python --version
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -m pip check
+.\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+If Windows only recognizes `py`, use `py -3.13 --version` and `py -3.13 -m venv venv` for the first two commands.
+
+**macOS Terminal**
+
+```bash
+python3 --version
+python3 -m venv venv
+./venv/bin/python -m pip install -r requirements.txt
+./venv/bin/python -m pip check
+./venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000` or the address shown by the launcher. At that address, check `/healthz` for `ready: true` and `/api/version` for the app version. The launchers remember the port you confirm and accept `MATHBANK_PORT` for a fixed port. For direct Uvicorn launches, select the port with `--port`. Browser drafts and the question basket are tied to the address. Save in-progress edits before switching ports.
+
+For development or tests, install [requirements-dev.txt](requirements-dev.txt) in the project's virtual environment. To move an existing question bank, follow [Full Backup and Restore](#3-full-backup-and-restore). Use [`.env.example`](.env.example) as a reference, transfer API configuration separately if needed, and keep `.env` private.
 
 > [!TIP]
 > **PDF & Word Smart Parsing Recommendations**:

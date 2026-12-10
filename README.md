@@ -139,7 +139,7 @@ flowchart LR
 
 ## 🚀 快速开始
 
-**版本与下载（2026-11-25 核对）**：当前源码版本为 **3.1.1**，修复了解析框粘贴截图的图片归属，并改进了 TikZ 立体投影和点名避让。GitHub 最新正式便携包为北京时间 **2026 年 11 月 23 日**发布的 [**V3.1.1**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1)。
+当前源码的程序版本为 **3.1.1**。上游正式便携包见 [**V3.1.1 发布页**](https://github.com/JudgePeach/math-question-bank/releases/tag/V3.1.1)。
 
 ### 📦 方式一：下载便携包（推荐一线教师使用）
 
@@ -154,24 +154,54 @@ flowchart LR
 
 ### 💻 方式二：源码运行
 
-1. **克隆项目**：
-   ```bash
-   git clone https://github.com/JudgePeach/math-question-bank.git
-   cd math-question-bank
-   ```
+要安装本 fork 的 `main`（含这里新增的功能），请使用下方源码地址。上面的 V3.1.1 ZIP 是上游正式便携包，包含该发布版的代码。
 
-2. **安装依赖**（要求 Python 3.10+）：
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
-   参与开发或运行测试时，改用 `python -m pip install -r requirements-dev.txt`。依赖版本已锁定，升级时请同步运行测试与 `python -m pip check`。
+#### 环境与版本
 
-3. **启动项目**：
-   * **Mac 用户**：双击 **`启动题库系统.command`**
-   * **Windows 用户**：双击 **`启动题库系统.bat`**
-   * **命令行启动**：运行 `python -m uvicorn main:app --reload`，浏览器访问 `http://127.0.0.1:8000`
+| 项目 | 安装要求 |
+| --- | --- |
+| Windows 源码 | Windows 10/11 x64，安装 64 位 CPython，确保终端能找到 `python`、`python3` 或 `py`。 |
+| macOS 源码或便携包 | Intel（x86_64）或 Apple 芯片（arm64），安装与系统版本和芯片匹配的 CPython。 |
+| Python | 启动器最低接受 3.10。新机可选 3.13.x，本机已用 3.13.14 验证。CI 配置覆盖 Python 3.10、3.14 和 Windows 3.11 的相应测试。Windows 便携打包脚本固定使用 CPython 3.10.11 和应用本地 VC++ 运行时 14.51.36247。 |
+| Python 库 | 使用 [requirements.txt](requirements.txt) 的完整锁定清单。主要版本为 FastAPI 0.141.1、Uvicorn 0.52.1、SQLAlchemy 2.0.51、PyMuPDF 1.28.2 和 python-docx 1.2.0。Python 3.10 使用 Pillow 12.3.0，3.11 及以上使用 Pillow 13.0.0。 |
+| 浏览器与数据库 | 可用较新的 Chrome 或 Edge 打开本地网页。SQLite 随 Python 环境提供，无需安装数据库服务。Node.js 22 用于开发测试中的 JavaScript 检查，日常运行无需安装。 |
+| 高清 PDF 与 TikZ（可选） | 安装可运行 `xelatex` 的 TeX Live、MacTeX 或 MiKTeX，并在终端用 `xelatex --version` 检查。本机以 TeX Live 2026 验证。使用浏览器「按卷面打印」或导出 LaTeX 源码时无需安装。 |
+| Word 可编辑公式（可选） | 优先使用已有 Pandoc。未检测到时可在首次导出时按提示安装项目固定的 Pandoc 3.10.2。 |
 
-   **V3.0.3 启动器**：双击启动器默认使用 8000，并优先复用本目录已运行的题库；更新后旧服务未关闭时，会打开旧服务或提示先在原网页正常关闭，不另开一份。若端口被其他应用占用，启动器会建议可用端口，明确输入 `y` 后才切换并记住，下次优先使用记住的地址。可用环境变量 `MATHBANK_PORT` 固定端口；直接运行 Uvicorn 仍须使用 `--port`。浏览器草稿、选题篮及未保存的卷面信息按地址保存，换端口不会自动搬迁，原数据仍留在原浏览器、原地址；切换前请先保存需要保留的工作。
+#### 安装与启动
+
+```bash
+git clone https://github.com/FakePenguin-night/math-question-bank.git
+cd math-question-bank
+```
+
+安装好 Python 后，Windows 双击 `启动题库系统.bat`，macOS 双击 `启动题库系统.command`。首次创建 `venv` 和安装依赖时应保持联网。也可用下面的命令手动安装，明确使用项目自己的 Python。
+
+**Windows PowerShell**
+
+```powershell
+python --version
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -m pip check
+.\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+如果 Windows 终端只识别 `py`，用 `py -3.13 --version` 和 `py -3.13 -m venv venv` 代替前两条。
+
+**macOS 终端**
+
+```bash
+python3 --version
+python3 -m venv venv
+./venv/bin/python -m pip install -r requirements.txt
+./venv/bin/python -m pip check
+./venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+打开 `http://127.0.0.1:8000`，或使用启动器显示的地址。可访问同一地址下的 `/healthz` 查看 `ready: true`，在 `/api/version` 查看程序版本。启动器会记住确认使用的端口，也可用 `MATHBANK_PORT` 固定端口。直接运行 Uvicorn 时用 `--port` 选端口。浏览器草稿和选题篮按地址保存，换端口前应先保存编辑。
+
+开发或运行测试时，在项目虚拟环境中安装 [requirements-dev.txt](requirements-dev.txt)。如果要迁移原有题库，在新电脑按[完整备份与恢复](#3-完整备份与恢复)操作。API 配置可参考 [`.env.example`](.env.example)，按需单独迁移并保护好 `.env`。
 
 > [!TIP]
 > **PDF & Word 试卷智能拆解建议**：
