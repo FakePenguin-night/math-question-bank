@@ -1640,7 +1640,7 @@
         }
 
         // Graceful server shutdown trigger
-        function confirmShutdown() {
+        async function confirmShutdown() {
             if (confirm("确定要关闭本地题库系统吗？关闭后网页端服务将停止运行，您需要重新双击运行桌面的启动脚本才能再次使用。")) {
                 showToast("正在关闭后端服务，请稍候...", "info");
                 
@@ -1657,15 +1657,15 @@
                             <i class="fa-solid fa-power-off"></i>
                         </div>
                         <div class="space-y-2">
-                            <h2 class="text-xl font-bold tracking-wide font-['Outfit']">本地题库系统已关闭</h2>
+                            <h2 class="text-xl font-bold tracking-wide font-['Outfit']">正在关闭本地题库系统</h2>
                             <p class="text-xs text-slate-400 leading-relaxed">
-                                后端服务进程已成功终止退出。现在您可以安全地关闭此浏览器标签页。
+                                正在等待服务释放端口，请稍候。
                             </p>
                         </div>
                         <div class="border-t border-slate-800 pt-4 text-left">
                             <p class="text-[11px] text-slate-500 mb-2 font-semibold">🔄 如何重新启动系统？</p>
                             <p class="text-[10px] text-slate-400 leading-normal">
-                                如果需要重新开始研讨与录题，请再次双击执行工作空间下的 <code class="bg-slate-900 px-1.5 py-0.5 rounded text-red-300 font-mono text-[9px]">启动题库系统.command</code> 脚本即可。
+                                关闭完成后，双击项目目录中的「启动题库系统」脚本即可重新打开。
                             </p>
                         </div>
                     </div>
@@ -1675,34 +1675,47 @@
                     overlay.classList.remove('opacity-0');
                 }, 50);
 
-                // Send shutdown request to backend
-                fetch('/api/shutdown', {
-                    method: 'POST',
-                    headers: {
-                        'X-MathBank-Launch-ID': window.__serverInstanceId || ''
-                    }
-                })
-                    .then(async response => {
-                        const data = await response.json();
-                        if (!response.ok) {
-                            overlay.remove();
-                            showToast("当前页面属于已重启前的旧实例，请刷新页面后再关闭。", "error");
-                            const error = new Error(data.detail || data.message || 'Shutdown rejected');
-                            error.shutdownRejected = true;
-                            throw error;
-                        }
-                        return data;
-                    })
-                    .then(data => {
-                        console.log("Server shutdown command sent:", data);
-                    })
-                    .catch(err => {
-                        if (err && err.shutdownRejected) {
-                            console.warn("Server shutdown rejected:", err);
-                        } else {
-                            console.log("Server socket closed as expected during exit:", err);
-                        }
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), MathBankTimeouts.LOCAL_PROBE_MS);
+                const title = overlay.querySelector('h2');
+                const description = overlay.querySelector('p');
+                try {
+                    const response = await fetch('/api/shutdown', {
+                        method: 'POST',
+                        headers: {'X-MathBank-Launch-ID': window.__serverInstanceId || ''},
+                        signal: controller.signal
                     });
+                    if (!response.ok) {
+                        throw new Error(response.status === 409
+                            ? '当前页面属于较早的题库实例，请刷新页面后再关闭。'
+                            : '题库没有接受关闭请求，请刷新页面后重试。');
+                    }
+                    while (!controller.signal.aborted) {
+                        let healthResponse;
+                        try {
+                            healthResponse = await fetch('/healthz', {cache: 'no-store', signal: controller.signal});
+                        } catch (error) {
+                            if (controller.signal.aborted) break;
+                            title.textContent = '本地题库系统已关闭';
+                            description.textContent = '可以关闭此标签页，或再次运行启动脚本。';
+                            return;
+                        }
+                        const health = await healthResponse.json().catch(() => null);
+                        if (health?.ready === true && health.server_instance_id
+                                && health.server_instance_id !== window.__serverInstanceId) {
+                            title.textContent = '题库已重新启动';
+                            description.textContent = '刷新此页即可继续使用。';
+                            return;
+                        }
+                        await new Promise(resolve => setTimeout(resolve, 300));
+                    }
+                    throw new Error('暂未确认题库关闭，请检查启动窗口或稍后重试。');
+                } catch (error) {
+                    overlay.remove();
+                    showToast(controller.signal.aborted ? '等待题库关闭超时，请稍后重试。' : error.message, 'error');
+                } finally {
+                    clearTimeout(timeout);
+                }
             }
         }
 

@@ -154,6 +154,7 @@ def test_unverified_old_service_and_held_runtime_lock_never_start_second_copy(tm
     state = tmp_path / ".system_generated"
     state.mkdir()
     (state / "local_token").write_text("our-synthetic-token-123456")
+    monkeypatch.setattr(launcher, "RUNTIME_TRANSITION_TIMEOUT", 0)
     with synthetic_server(service_responses(tmp_path, legacy=True, token="other-synthetic-token-123456")) as (port, _):
         monkeypatch.setenv("MATHBANK_PORT", str(port))
         monkeypatch.setattr(launcher, "start_server", lambda *_: pytest.fail("second server started"))
@@ -266,12 +267,20 @@ def test_free_default_starts_without_prompt_and_remembered_port_is_sticky(tmp_pa
 
 
 def test_missing_memory_finds_existing_nondefault_service_before_using_free_default(tmp_path, monkeypatch):
-    monkeypatch.setattr(launcher, "existing_service_ready", lambda: launcher.PORT == 8003)
+    probed = []
+
+    def probe_service():
+        probed.append(launcher.PORT)
+        return launcher.PORT == 8003
+
+    monkeypatch.setattr(launcher, "existing_service_ready", probe_service)
+    monkeypatch.setattr(launcher, "port_in_use", lambda: launcher.PORT == 8003)
     monkeypatch.setattr(launcher, "prepare_python", lambda *_: pytest.fail("created a second environment"))
     monkeypatch.setattr(launcher, "confirm_port_change", lambda *_: pytest.fail("existing service needs no prompt"))
     opened = []
     monkeypatch.setattr(launcher, "open_browser", lambda: opened.append(launcher.BASE_URL))
     launcher.run_launcher(tmp_path)
+    assert probed == [8000, 8003]
     assert opened == ["http://127.0.0.1:8003"]
     assert launcher.configured_port(tmp_path) == (8003, False)
 
@@ -316,6 +325,7 @@ def test_busy_runtime_without_http_response_blocks_prompt_and_second_launch(tmp_
     state = tmp_path / ".system_generated"
     state.mkdir()
     monkeypatch.setattr(launcher, "existing_service_ready", lambda: False)
+    monkeypatch.setattr(launcher, "RUNTIME_TRANSITION_TIMEOUT", 0)
     monkeypatch.setattr(launcher, "confirm_port_change", lambda *_: pytest.fail("changed port"))
     monkeypatch.setattr(launcher, "start_server", lambda *_: pytest.fail("started duplicate"))
     with launcher.launcher_lock(state, filename="runtime.lock"):

@@ -2107,6 +2107,7 @@
 
         const parsedQuestionSaveInFlight = new Map();
         let parsedBatchSaveInFlight = null;
+        const parsedAnswerScreenshotUploads = new WeakSet();
         const parsedDuplicateResults = new Map();
         const parsedDuplicateSnapshots = new Map();
         let parsedDuplicateCheckSerial = 0;
@@ -7089,8 +7090,15 @@
                                 <div class="card-stem-image-reselect flex-wrap gap-1.5" role="group" aria-label="重新选取题干图片" hidden></div>
                             </div>
                             <div class="space-y-1">
-                                <div class="flex items-center justify-between gap-2"><label class="text-[9px] font-bold text-slate-500 tracking-wider">答案与解析编辑</label>${window.pdfPageImages?.length ? `<button type="button" onclick="openPdfCropModalForQuestion(${index}, {targetField:'answer_markdown'})" class="text-[10px] font-semibold text-amber-700">答案截图</button>` : ''}</div>
-                                <textarea class="card-answer-textarea glass-input w-full h-24 p-2.5 rounded-lg font-mono text-[10px] resize-none custom-scrollbar"></textarea>
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <label for="parsed-answer-${index}" class="text-[9px] font-bold text-slate-500 tracking-wider">答案与解析编辑</label>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        ${window.pdfPageImages?.length ? `<button type="button" onclick="openPdfCropModalForQuestion(${index}, {targetField:'answer_markdown'})" class="text-[10px] font-semibold text-amber-700">答案截图</button>` : ''}
+                                        <button type="button" class="card-answer-screenshot-upload text-[10px] font-semibold text-brand-700" title="选择本机图片，也可粘贴或拖放到答案编辑框">添加外部截图</button>
+                                        <input type="file" class="card-answer-screenshot-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+                                    </div>
+                                </div>
+                                <textarea id="parsed-answer-${index}" class="card-answer-textarea glass-input w-full h-24 p-2.5 rounded-lg font-mono text-[10px] resize-none custom-scrollbar"></textarea>
                                 ${q.document_import_answer_screenshot ? '<p class="text-[10px] text-slate-500">已采用原卷答案与解析截图，请核对裁剪范围。</p>' : ''}
                                 ${q.document_import_answer_screenshot_pending ? '<p class="card-answer-screenshot-pending text-[10px] text-amber-700">解析截图待补，可点「答案截图」手动框选。</p>' : ''}
                                 ${q.document_import_answer_screenshot_pending && q.document_import_answer_transcription ? '<details class="text-[10px] text-slate-500"><summary class="cursor-pointer">查看识别文字</summary><p class="card-answer-transcription mt-1 whitespace-pre-wrap break-words"></p></details>' : ''}
@@ -7167,6 +7175,7 @@
                 // Set up preview
                 const textInput = card.querySelector('.card-content-textarea');
                 const ansInput = card.querySelector('.card-answer-textarea');
+                setupParsedAnswerScreenshot(card, q, index, ansInput);
                 const assets = window.MathBankImageAssets;
                 const originalImages = [...assets.collect(textInput.value), ...assets.collect(ansInput.value)];
                 card.querySelector('.card-a4-preview-btn').addEventListener('click', () => {
@@ -7222,6 +7231,86 @@
 
             if (typeof updateSelectedCount === 'function') updateSelectedCount();
             if (options.saveDraft !== false) window.MathBankDocumentImportSession?.saveSoon();
+        }
+
+        function setupParsedAnswerScreenshot(card, question, index, answer) {
+            const button = card.querySelector('.card-answer-screenshot-upload');
+            const picker = card.querySelector('.card-answer-screenshot-file');
+
+            async function upload(files) {
+                if (!files.length || parsedAnswerScreenshotUploads.has(question)) return;
+                if (files.length !== 1) {
+                    showToast('请每次添加一张答案截图。', 'info');
+                    return;
+                }
+                if (parsedBatchSaveInFlight || parsedQuestionSaveInFlight.has(question)) {
+                    showToast('本题正在入库，请等待保存完成后添加截图。', 'info');
+                    return;
+                }
+                const generation = parsedQuestionsGeneration;
+                const previous = answer.value;
+                const isCurrent = () => generation === parsedQuestionsGeneration
+                    && parsedQuestionsData[index] === question && card.isConnected;
+                const form = new FormData();
+                form.append('file', files[0]);
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), MathBankTimeouts.UPLOAD_MS);
+                parsedAnswerScreenshotUploads.add(question);
+                button.disabled = true;
+                button.textContent = '正在添加截图…';
+                try {
+                    const response = await fetch('/api/upload', {method: 'POST', body: form, signal: controller.signal});
+                    const data = await response.json();
+                    const path = window.MathBankSafe.safeImageUrl(data.file_path);
+                    if (!response.ok || data.status !== 'success' || !path) {
+                        throw new Error(data.message || '答案截图上传失败，请重试。');
+                    }
+                    if (!isCurrent()) return;
+                    if (answer.value !== previous) {
+                        showToast('上传期间答案已修改，请重新添加截图。', 'info');
+                        return;
+                    }
+                    const existing = previous.trim() ? previous : '';
+                    const separator = !existing || existing.endsWith('\n\n') ? ''
+                        : existing.endsWith('\n') ? '\n' : '\n\n';
+                    answer.value = existing + separator + `![答案截图](${path})`;
+                    question.answer_markdown = answer.value;
+                    question.document_import_source_edited = true;
+                    answer.dispatchEvent(new Event('input', {bubbles: true}));
+                    showToast('答案截图已添加，请核对预览。', 'success');
+                } catch (error) {
+                    if (isCurrent()) {
+                        showToast(error.name === 'AbortError' ? '答案截图上传超时，请重试。' : error.message, 'error');
+                    }
+                } finally {
+                    clearTimeout(timeout);
+                    parsedAnswerScreenshotUploads.delete(question);
+                    button.disabled = false;
+                    button.textContent = '添加外部截图';
+                }
+            }
+
+            button.addEventListener('click', () => picker.click());
+            picker.addEventListener('change', () => {
+                const files = Array.from(picker.files);
+                picker.value = '';
+                upload(files);
+            });
+            answer.addEventListener('paste', event => {
+                const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/'));
+                if (!files.length) return;
+                event.preventDefault();
+                upload(files);
+            });
+            answer.addEventListener('dragover', event => {
+                if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault();
+            });
+            answer.addEventListener('drop', event => {
+                const files = Array.from(event.dataTransfer?.files || []);
+                if (!files.length) return;
+                event.preventDefault();
+                upload(files);
+            });
         }
 
         function setupCardCategoryLinkage(card, q) {
@@ -7431,7 +7520,9 @@
             updateParsedSourceReviewState(index);
             let message = '';
             let target = null;
-            if (!content) {
+            if (parsedAnswerScreenshotUploads.has(q)) {
+                message = `第 ${index + 1} 题的答案截图正在上传，请稍后再导入。`;
+            } else if (!content) {
                 message = `第 ${index + 1} 题的题干内容不能为空！`;
                 target = card.querySelector('.card-content-textarea');
             } else if (!questionType) {

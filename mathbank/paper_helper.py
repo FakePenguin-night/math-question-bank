@@ -774,6 +774,12 @@ def clean_content_for_latex(
                 rf"\includegraphics[max width=9.0cm,max height=6.0cm,keepaspectratio]{{{base_name}}}"
                 "\n\\end{center}\n"
             )
+        if is_answer:
+            return (
+                "\n\\begin{center}\n"
+                rf"\includegraphics[max width=0.85\linewidth,max height=17.5cm,keepaspectratio]{{{base_name}}}"
+                "\n\\end{center}\n"
+            )
         return f"\n\\begin{{center}}\n\\includegraphics[max width=0.85\\linewidth]{{{base_name}}}\n\\end{{center}}\n"
     
     def protected_image(match):
@@ -914,6 +920,8 @@ def build_latex_document(
     show_notice: bool = True,
     question_types: list | None = None,
     section_order: list | None = None,
+    *,
+    answer_handout: bool = False,
 ) -> str:
     """
     Generate LaTeX source code based on exam-zh document class matching 试卷类模板.tex.
@@ -923,9 +931,10 @@ def build_latex_document(
     is_quiz = paper_type == "quiz"
     is_shanghai = paper_type == SHANGHAI_TEMPLATE
     paper_title = title.strip() or ("数学练习" if is_practice else "2025 年普通高等学校招生全国统一考试(模拟卷)")
-    if is_practice:
-        include_answers = False
-    if is_practice or is_shanghai:
+    include_answers = answer_handout or (include_answers and not is_practice)
+    if answer_handout:
+        paper_title += " - 答案与解析"
+    if is_practice or is_shanghai or answer_handout:
         header_title = _escape_paper_type_label(paper_title[:30] + ("…" if len(paper_title) > 30 else ""))
         paper_title = _escape_paper_type_label(paper_title)
     sub_title = subtitle.strip()
@@ -1125,7 +1134,7 @@ def build_latex_document(
         lines.append(r"\maketitle")
     
     if sub_title:
-        if is_practice or is_shanghai:
+        if is_practice or is_shanghai or answer_handout:
             sub_title = _escape_paper_type_label(sub_title)
         tex_sub_title = re.sub(r' {2,}', lambda m: r'\ ' * len(m.group(0)), sub_title)
         lines.append(rf"{{\centering\rmfamily\mdseries{_paper_font_size('subtitle')} {tex_sub_title}\par}}")
@@ -1135,7 +1144,7 @@ def build_latex_document(
         lines.append(f"    本试卷共 \\pageref{{LastPage}} 页，{total_q_count} 题。全卷满分 {total_score_sum} 分。考试用时 120 分钟。")
         lines.append(r"\end{center}")
         lines.append("")
-        if show_notice:
+        if show_notice and not answer_handout:
             lines.append(r"\begin{notice}")
             lines.append(r"  \item 答卷前，考生务必将自己的姓名、考生号、考场号、座位号填写在答题卡上。")
             lines.append(r"  \item 回答选择题时，选出每小题答案后，用铅笔把答题卡上对应题目的答案标号涂黑，如需改动，用橡皮擦干净后，再选涂其他答案标号。回答非选择题时，将答案写在答题卡上。写在本试卷上无效。")
@@ -1151,7 +1160,7 @@ def build_latex_document(
 
     if is_shanghai:
         lines.append(rf"\begin{{center}}（完卷时间：120 分钟\qquad 满分：{total_score_sum} 分）\end{{center}}")
-        if show_notice:
+        if show_notice and not answer_handout:
             lines.extend([
                 r"\noindent\textbf{考生注意：}",
                 r"\begin{enumerate}",
@@ -1234,8 +1243,15 @@ def build_latex_document(
             if is_practice:
                 q_type = q.get("question_type", "single_choice")
                 written_type = is_written_question_type(q_type)
+            if answer_handout:
+                lines.append(r"\mathbankneedspace{20mm}")
+            elif is_practice:
                 lines.append(r"\mathbankneedspace{48mm}")
             raw_content = q.get("content", "")
+            ans_text = str(q.get("answer_markdown") or "").strip()
+            answer_assets = q.get("answer_tikz_assets", [])
+            if not isinstance(answer_assets, list):
+                answer_assets = []
             q_score = item.get("score", 5)
             content_tikz_assets = q.get("content_tikz_assets", [])
             if not isinstance(content_tikz_assets, list):
@@ -1281,6 +1297,22 @@ def build_latex_document(
                     if r"\begin{tikzpicture}" not in code:
                         code = "\\begin{tikzpicture}\n" + code + "\n\\end{tikzpicture}"
                     figure_specs.append(("tikz", code))
+            if answer_handout:
+                explicit_paths = {
+                    image_key(path) for text in (raw_content, ans_text, q.get("review", ""))
+                    for _, _, path in image_reference_spans(text, local_only=False)
+                }
+                drawing_paths = {
+                    image_key(asset.get(field))
+                    for asset in (*content_tikz_assets, *answer_assets) if isinstance(asset, dict)
+                    for field in ("image_path", "reference_image_path")
+                }
+                drawing_paths.add(image_key(q.get("tikz_reference_image_path")))
+                for path in q.get("image_paths") or []:
+                    key = image_key(path)
+                    if key and key not in explicit_paths and key not in drawing_paths:
+                        figure_specs.append(("image", os.path.basename(str(path))))
+                        explicit_paths.add(key)
             preserve_inline_images = bool(_MARKDOWN_IMAGE_RE.search(cleaned_raw))
             cleaned_content = clean_content_for_latex(
                 cleaned_raw,
@@ -1458,24 +1490,31 @@ def build_latex_document(
                 lines.append(f"\\end{{{env_name}}}")
 
             if include_answers:
-                ans_text = q.get("answer_markdown", "").strip()
-                if ans_text:
+                if answer_handout:
+                    anchored = {image_key(path) for _, _, path in image_reference_spans(ans_text, local_only=False)}
+                    for asset in answer_assets:
+                        path = str(asset.get("image_path") or "") if isinstance(asset, dict) else ""
+                        image = f"![]({path})"
+                        key = image_key(path)
+                        if key and key not in anchored and _MARKDOWN_IMAGE_RE.fullmatch(image):
+                            ans_text = f"{ans_text}\n\n{image}".strip()
+                            anchored.add(key)
+                if ans_text or answer_handout:
                     lines.append("% MathBank-Field: answer_markdown")
                     if question_id is not None:
                         lines.append(rf"\typeout{{MathBank-Question-Start: {question_id} {question_number} answer_markdown}}")
                     lines.append(r"\begin{solution}")
-                    answer_assets = q.get("answer_tikz_assets", [])
-                    if not isinstance(answer_assets, list):
-                        answer_assets = []
                     lines.append(clean_content_for_latex(
-                        ans_text,
+                        ans_text or "暂无答案与解析。",
+                        is_answer=answer_handout,
                         tikz_sources=_inline_tikz_sources(ans_text, answer_assets, ""),
+                        image_layouts=_export_image_layouts(q.get("image_layouts", {}), ans_text) if answer_handout else None,
                     ))
                     lines.append(r"\end{solution}")
             if question_id is not None:
                 lines.append(rf"\typeout{{MathBank-Question-Finish: {question_id}}}")
             lines.append("% MathBank-Question-End")
-            if is_practice and question_number < total_q_count:
+            if is_practice and not include_answers and question_number < total_q_count:
                 lines.append(r"\par\addvspace{6cm}")
             question_number += 1
             lines.append("")

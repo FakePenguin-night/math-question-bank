@@ -2373,16 +2373,11 @@
                             onchange="updatePaperMeta('paper_type', this.value)">${paperTemplateOptions(meta.paper_type)}</select>
                     </label>
                     <div class="paper-export-actions">
-                        <button type="button" onclick="printPaperLayout()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="打印当前 A4 排版，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-print" aria-hidden="true"></i><span>按卷面打印</span></button>
-                        <button type="button" onclick="printPaperLayout('answers')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-edit-print" title="按卷面题号打印答案与解析，也可在打印对话框中另存为 PDF"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>打印答案</span></button>
-                        <button type="button" onclick="exportPaperPdf('paper')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="编译并打开试卷 PDF 预览"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>PDF 预览</span></button>
-                        <button type="button" onclick="exportPaperPdf('practice')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn"><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i><span>练习 PDF</span></button>
-                        <button type="button" onclick="exportPaperWord()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="导出可编辑 Word 试卷正文"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>Word 导出</span></button>
-                        <button type="button" onclick="exportPaperBundle()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn" title="打包导出 LaTeX 源码、插图及编译好的 PDF"><i class="fa-solid fa-box-archive" aria-hidden="true"></i><span>LaTeX 打包</span></button>
+                        <button type="button" onclick="exportPaperPdf('paper')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>试卷 PDF 下载</span></button>
+                        <button type="button" onclick="exportPaperPdf('answers')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i><span>解析 PDF 下载</span></button>
+                        <button type="button" onclick="exportPaperWord()" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>试卷 Word 下载</span></button>
+                        <button type="button" onclick="exportPaperWord(true)" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn"><i class="fa-solid fa-file-word" aria-hidden="true"></i><span>解析 Word 下载</span></button>
                     </div>
-                    ${meta.paper_type === 'exam_19' ? `
-                        <button type="button" onclick="exportPaperPdf('sheet')" ${totalCount > 0 && !cartIncomplete ? '' : 'disabled'} class="glass-btn paper-answer-sheet-action" title="编译并打开 A3 双面答题卡 PDF 预览"><i class="fa-solid fa-file-lines" aria-hidden="true"></i><span>答题卡 PDF 预览</span></button>
-                    ` : ''}
                     ${cart.length ? '' : '<p class="paper-empty-hint">从左侧加入题目后，即可保存和导出。</p>'}
 
                 </div>
@@ -2625,7 +2620,7 @@
     }
 
     function renderPaperSubquestionNumbers(sheet) {
-        const selector = ':is(.paper-question-content, .paper-print-answer-content) ol.list-decimal.pl-4';
+        const selector = '.paper-question-content ol.list-decimal.pl-4';
         // The generated exam-zh PDF uses these actual labels for enumerate.
         const defaults = ['（\\arabic*）', '（\\alph*）', '（\\roman*）', '\\Alph*.'];
         const labelPattern = /^([^{}\\]*)\\(arabic|alph|Alph|roman|Roman)\*([^{}\\]*)$/;
@@ -3853,31 +3848,6 @@
         return typeof id === 'string' && /^[a-f0-9]{32}$/.test(id) ? `${message}（预检报告：${id}）` : message;
     }
 
-    function renderPaperAnswerPrint(output, title) {
-        const { cart, meta, questionsMap } = window.PaperStore;
-        const sections = getNumberedPaperSections(cart, meta, item => questionsMap[item.id]);
-        if (!sections.length) return false;
-        output.innerHTML = `<header><h1>${escapeHtml(title)}</h1><p>答案与解析</p></header>`;
-        for (const { type, items } of sections) {
-            const section = document.createElement('section');
-            section.innerHTML = meta.paper_type === 'quiz' ? '' : `<h2>${escapeHtml(getQuestionTypeCn(type))}</h2>`;
-            output.append(section);
-            for (const { id, questionNumber } of items) {
-                const entry = document.createElement('div');
-                entry.dataset.paperAnswerNumber = String(questionNumber);
-                entry.innerHTML = `<h3>第 ${questionNumber} 题</h3><div class="paper-print-answer-content"></div>`;
-                section.append(entry);
-                const content = entry.lastElementChild;
-                window.renderReadOnlyQuestionAnswer(content, questionsMap[id]);
-                renderPaperSubquestionNumbers(content);
-                if (!content.textContent.trim() && !content.querySelector('img')) {
-                    content.textContent = '暂无答案与解析。';
-                }
-            }
-        }
-        return true;
-    }
-
     function collectPaperPrintPages(sheet, output, notify) {
         const pages = Array.from(sheet.querySelectorAll('.paper-preview-page > .a4-paper-sheet'));
         if (!pages.length) return false;
@@ -3902,12 +3872,11 @@
         return true;
     }
 
-    window.printPaperLayout = async function (mode = 'paper') {
+    window.printPaperLayout = async function () {
         const store = window.PaperStore;
         if (!store.cart.length || store.activeWorkspace !== 'paper') return;
-        const printingAnswers = mode === 'answers';
         const action = 'print';
-        const label = printingAnswers ? '打印答案' : '准备卷面 PDF';
+        const label = '准备卷面 PDF';
         if (!beginPaperAction(action, label)) return;
         const cartSignature = getPaperCartSignature();
         const notify = (message, level = 'warning') => window.showToast?.(message, level);
@@ -3932,63 +3901,50 @@
             if (!await ensurePaperCartReady(label, cartSignature) || store.activeWorkspace !== 'paper') return;
             const sheet = document.getElementById('a4PaperPreviewSheet');
             if (!sheet) return;
-            const title = store.meta.title?.trim() || '试卷';
-            if (printingAnswers) {
-                output.className = 'paper-answer-print';
-                document.body.append(output);
-                if (!renderPaperAnswerPrint(output, title)) return;
-                await waitForLayout();
-            }
-            const images = Array.from((printingAnswers ? output : sheet).querySelectorAll('img'));
+            const images = Array.from(sheet.querySelectorAll('img'));
             images.forEach(image => { image.loading = 'eager'; });
             await Promise.all(images.map(image => image.decode().catch(() => {})));
             await document.fonts?.ready;
-            if (!printingAnswers && sheet.isConnected && store.activeWorkspace === 'paper') {
+            if (sheet.isConnected && store.activeWorkspace === 'paper') {
                 window.scheduleActiveA4Repagination?.();
                 await waitForLayout();
             }
             if (store.activeWorkspace !== 'paper' || !isPaperCartSnapshotCurrent(cartSignature, label) || !sheet.isConnected) return;
-            const brokenImage = images.find(image => !image.naturalWidth);
-            if (brokenImage) {
-                const number = brokenImage.closest('[data-paper-answer-number]')?.dataset.paperAnswerNumber;
-                notify(number ? `第 ${number} 题的解析配图无法加载，请核对后再打印。`
-                    : '卷面有配图无法加载，请核对配图后再打印。', 'error');
+            if (images.some(image => !image.naturalWidth)) {
+                notify('卷面有配图无法加载，请核对配图后再打印。', 'error');
                 return;
             }
-            const currentTitle = store.meta.title?.trim() || '试卷';
-            if (printingAnswers) {
-                if (currentTitle !== title) {
-                    notify('试卷标题已变化，请重新打印答案。');
-                    return;
-                }
-                const pageHeight = A4_PAGE.height - 2 * A4_PAGE.margin - 1;
-                const oversized = Array.from(output.querySelectorAll('.paper-print-answer-content')).find(content =>
-                    content.scrollWidth > content.clientWidth + 1
-                    || Array.from(content.querySelectorAll('.katex-display, tr')).some(block => block.offsetHeight > pageHeight));
-                if (oversized) {
-                    const number = oversized.parentElement.dataset.paperAnswerNumber;
-                    notify(`第 ${number} 题的解析有公式或表格超出 A4 正文范围，请调整后再打印。`);
-                    return;
-                }
-            } else if (!collectPaperPrintPages(sheet, output, notify)) return;
+            if (!collectPaperPrintPages(sheet, output, notify)) return;
 
             pageStyle.media = 'print';
             // WebKit and print drivers can ignore the margins of a named page.
-            pageStyle.textContent = `@page { size: A4; margin: ${printingAnswers ? '1in' : '0'}; }`;
+            pageStyle.textContent = '@page { size: A4; margin: 0; }';
             originalTitle = document.title;
             window.addEventListener('afterprint', cleanup, { once: true });
             if (!output.isConnected) document.body.appendChild(output);
             document.head.appendChild(pageStyle);
             document.documentElement.classList.add('printing-paper');
-            document.title = printingAnswers ? `${title} - 答案与解析` : currentTitle;
+            document.title = store.meta.title?.trim() || '试卷';
             window.print();
             printRequested = true;
         } catch (error) {
-            notify(`${printingAnswers ? '答案' : '卷面 PDF'}准备失败，请重试。`, 'error');
+            notify('卷面 PDF 准备失败，请重试。', 'error');
         } finally {
             if (!printRequested) cleanup();
         }
     };
+
+    function downloadPaperAttachment(response, blob, fallbackName) {
+        const filename = /filename\*=utf-8''([^;]+)/i.exec(response.headers.get('Content-Disposition') || '');
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(blob);
+        link.href = url;
+        link.download = filename ? decodeURIComponent(filename[1]) : fallbackName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
 
     // Export PDF, Word, TeX, and Save Handlers
     window.exportPaperPdf = async function (target = 'paper') {
@@ -3998,14 +3954,17 @@
             return;
         }
 
-        const targetName = target === 'practice' ? '练习作业' : target === 'sheet' ? '答题卡' : '试卷';
+        const shouldDownload = ['paper', 'answers', 'practice_answers'].includes(target);
+        const targetName = {
+            practice: '练习作业', sheet: '答题卡', answers: '答案与解析', practice_answers: '练习答案与解析'
+        }[target] || '试卷';
         const iconEmoji = (target === 'sheet') ? '📝' : '📄';
         const actionKey = `pdf:${target}`;
         if (!beginPaperAction(actionKey, `导出${targetName} PDF`)) return;
         const expectedCartSignature = getPaperCartSignature();
 
         // Pre-open single tab synchronously during click event -> 100% bypasses popup blockers!
-        const tab = window.open('', '_blank');
+        const tab = shouldDownload ? null : window.open('', '_blank');
         setPdfTabLoadingState(tab, `${iconEmoji} ${targetName} PDF 编译中`, iconEmoji, `正在为您在线静默编译 ${targetName} 高清 PDF...`);
 
         try {
@@ -4029,6 +3988,7 @@
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
                 target: target,
+                download: shouldDownload,
                 questions: cartQuestions
             };
 
@@ -4041,6 +4001,12 @@
             if (res.ok && res.headers.get('content-type')?.includes('application/pdf')) {
                 document.getElementById('paperCompileErrorPanel')?.remove();
                 const blob = await res.blob();
+                if (shouldDownload) {
+                    if (!isPaperCartSnapshotCurrent(expectedCartSignature, `导出${targetName} PDF`)) return;
+                    downloadPaperAttachment(res, blob, `${targetName}.pdf`);
+                    window.showToast?.(`${targetName} PDF 已生成，开始下载。`, 'success');
+                    return;
+                }
                 const url = URL.createObjectURL(blob);
                 if (tab && !tab.closed) {
                     tab.location.href = url;
@@ -4448,18 +4414,15 @@
         return installPandocAndContinue();
     }
 
-    async function generateAndDownloadWord(payload) {
+    async function generateAndDownloadWord(payload, expectedCartSignature, actionLabel) {
         try {
-            const isExam19 = payload.paper_type === 'exam_19';
-            if (window.showToast) {
-                window.showToast(isExam19 ? '正在生成 Word 试卷及解析压缩包（正文+解析，不含答题卡）...' : '正在生成 Word 试卷及参考答案压缩包...', 'info');
-            }
+            window.showToast?.(`正在生成${actionLabel}…`, 'info');
             const res = await fetch('/api/paper/export/word', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            if (!res.ok) {
+            if (!res.ok || !res.headers.get('content-type')?.includes('wordprocessingml.document')) {
                 let message = 'Word 导出失败';
                 try {
                     const data = await res.json();
@@ -4470,73 +4433,39 @@
             }
 
             const blob = await res.blob();
-            const rawTitle = (payload.title || '试卷').trim();
-            const safeTitle = rawTitle.replace(/[/\\?%*:|"<>]/g, '_') || '试卷';
-            const filename = `${safeTitle}_Word打包.zip`;
+            if (!isPaperCartSnapshotCurrent(expectedCartSignature, actionLabel)) return;
+            downloadPaperAttachment(res, blob, payload.include_answers ? '答案与解析.docx' : '试卷.docx');
             const nativeCount = parseInt(res.headers.get('X-Word-Native-Formulas') || '0', 10);
             const fallbackCount = parseInt(res.headers.get('X-Word-Fallback-Formulas') || '0', 10);
             const failedCount = parseInt(res.headers.get('X-Word-Failed-Formulas') || '0', 10);
+            const missingCount = parseInt(res.headers.get('X-Word-Missing-Images') || '0', 10);
 
-            if (typeof window.showSaveFilePicker === 'function') {
-                try {
-                    const handle = await window.showSaveFilePicker({
-                        suggestedName: filename,
-                        types: [{
-                            description: 'Zip Archive',
-                            accept: { 'application/zip': ['.zip'] }
-                        }]
-                    });
-                    const writable = await handle.createWritable();
-                    await writable.write(blob);
-                    await writable.close();
-                } catch (err) {
-                    if (err && err.name === 'AbortError') return;
-                    const url = URL.createObjectURL(blob);
-                    const anchor = document.createElement('a');
-                    anchor.href = url;
-                    anchor.download = filename;
-                    anchor.click();
-                    URL.revokeObjectURL(url);
-                }
-            } else {
-                const url = URL.createObjectURL(blob);
-                const anchor = document.createElement('a');
-                anchor.href = url;
-                anchor.download = filename;
-                anchor.click();
-                URL.revokeObjectURL(url);
-            }
-
-            if (window.showToast) {
-                const baseTip = `Word 打包《${filename}》导出成功（含试卷正文与含答案解析两份文档）！`;
-                if (failedCount > 0) {
-                    window.showToast(`Word 已导出。两份文档共 ${failedCount} 处公式未能转换，请查看红字「公式待核对」。`, 'warning');
-                } else if (fallbackCount > 0) {
-                    window.showToast(`${baseTip}，${nativeCount} 处原生公式，${fallbackCount} 处图片保真公式`, 'warning');
-                } else if (nativeCount > 0) {
-                    window.showToast(`${baseTip}，${nativeCount} 处公式均可直接编辑`, 'success');
-                } else {
-                    window.showToast(baseTip, 'success');
-                }
-            }
+            const warnings = [];
+            if (failedCount > 0) warnings.push(`${failedCount} 处公式未能转换，请查看红字「公式待核对」`);
+            if (missingCount > 0) warnings.push(`${missingCount} 张配图缺失`);
+            if (fallbackCount > 0) warnings.push(`${fallbackCount} 处公式使用图片保真`);
+            const native = nativeCount > 0 ? `，${nativeCount} 处公式可编辑` : '';
+            window.showToast?.(warnings.length ? `Word 已下载。${warnings.join('，')}。` : `Word 已生成${native}，开始下载。`,
+                warnings.length ? 'warning' : 'success');
         } catch (e) {
             if (window.showToast) window.showToast('Word 生成请求异常', 'error');
         }
     }
 
-    window.exportPaperWord = async function () {
+    window.exportPaperWord = async function (includeAnswers = false) {
         const cart = window.PaperStore.cart;
         if (cart.length === 0) {
             if (window.showToast) window.showToast('卷面为空，无法导出 Word 试卷', 'warning');
             return;
         }
         const actionKey = 'word';
-        if (!beginPaperAction(actionKey, '导出 Word 试卷')) return;
+        const actionLabel = includeAnswers ? '解析 Word' : '试卷 Word';
+        if (!beginPaperAction(actionKey, actionLabel)) return;
         const expectedCartSignature = getPaperCartSignature();
         try {
-            if (!await ensurePaperCartReady('导出 Word 试卷', expectedCartSignature)) return;
+            if (!await ensurePaperCartReady(actionLabel, expectedCartSignature)) return;
             if (!await ensurePandocForWordExport()) return;
-            if (!isPaperCartSnapshotCurrent(expectedCartSignature, '导出 Word 试卷')) return;
+            if (!isPaperCartSnapshotCurrent(expectedCartSignature, actionLabel)) return;
             const payload = {
                 title: window.PaperStore.meta.title,
                 subtitle: window.PaperStore.meta.subtitle,
@@ -4544,9 +4473,12 @@
                 section_order: normalizeSectionOrder(window.PaperStore.meta.section_order),
                 show_notice: window.PaperStore.meta.show_notice !== false,
                 show_secret: window.PaperStore.meta.show_secret !== false,
+                as_single_docx: true,
+                include_answers: includeAnswers,
+                inline_answers: includeAnswers,
                 questions: buildCartQuestionsPayload()
             };
-            await generateAndDownloadWord(payload);
+            await generateAndDownloadWord(payload, expectedCartSignature, actionLabel);
         } finally {
             finishPaperAction(actionKey);
         }

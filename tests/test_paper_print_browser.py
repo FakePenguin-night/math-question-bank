@@ -85,9 +85,7 @@ def _render_both_paper_pdfs(browser, printed):
         window.print = () => { window.__paperPrintInvoked = true; };
         return true;
     })()""")
-    button = 'button[onclick="printPaperLayout()"]'
-    browser.command("scrollintoview", button)
-    browser.command("click", button)
+    browser.evaluate("printPaperLayout(); true")
     browser.command("wait", "--fn", "window.__paperPrintInvoked === true")
     _print_chromium_page_to_pdf(browser, printed)
     browser.evaluate("window.dispatchEvent(new Event('afterprint'));true")

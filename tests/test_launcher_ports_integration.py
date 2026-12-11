@@ -1,6 +1,7 @@
 """Real Uvicorn children on disposable sources, ports, and synthetic HTTP data."""
 import contextlib
 import json
+import os
 import shutil
 import socket
 import sys
@@ -27,10 +28,11 @@ import json
 import os
 from pathlib import Path
 import signal
+import threading
 import time
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from mathbank.paths import PROJECT_ROOT, project_instance_id
 from scripts.local_launcher import launcher_lock
@@ -39,6 +41,7 @@ STATE = PROJECT_ROOT / ".system_generated"
 INSTANCE = os.environ["MATHBANK_LAUNCH_ID"]
 TOKEN = "integration-only-synthetic-token-12345678"
 LEGACY = os.environ.get("MATHBANK_SYNTHETIC_LEGACY") == "1"
+STOPPING = threading.Event()
 
 
 @asynccontextmanager
@@ -66,6 +69,8 @@ def version():
 
 @app.get("/healthz")
 def health():
+    if STOPPING.is_set():
+        return JSONResponse({"ready": False, "status": "shutting_down", **identity()}, status_code=503)
     return {"ready": True, **identity()}
 
 
@@ -80,9 +85,10 @@ def shutdown(background_tasks: BackgroundTasks, x_synthetic_token: str = Header(
         raise HTTPException(403)
 
     def stop():
-        time.sleep(0.05)
+        time.sleep(0.5)
         signal.raise_signal(signal.SIGINT)
 
+    STOPPING.set()
     background_tasks.add_task(stop)
     return {"stopping": INSTANCE}
 '''
@@ -205,21 +211,20 @@ def test_real_confirmed_port_start_memory_reuse_and_cooperative_shutdown(
             assert opened == [f"http://127.0.0.1:{port}"] * 3
             assert _json_request(port, "/api/version") == first
             starts = [json.loads(line) for line in (state / "synthetic-starts.jsonl").read_text().splitlines()]
-            assert starts == [{"pid": child.pid, "instance": first["server_instance_id"]}]
+            assert [start["instance"] for start in starts] == [first["server_instance_id"]]
+            # The Windows venv redirector can delegate to a different process.
+            if os.name != "nt":
+                assert starts[0]["pid"] == child.pid
             assert _json_request(occupied, "/api/version")["still_running"] is True
 
             stopping = _json_request(port, "/synthetic/shutdown", shutdown=True)
             assert stopping["stopping"] == first["server_instance_id"]
-            assert child.wait(timeout=10) == 0
-            assert not launcher.runtime_is_busy(root)
-            launcher._set_port(port)
-            assert not launcher.port_in_use()
-            assert _json_request(occupied, "/api/version")["still_running"] is True
 
             # A normal close followed immediately by another launch must keep
             # the remembered origin, even while old HTTP sockets are TIME_WAIT.
             monkeypatch.setattr(launcher, "prepare_python", lambda _root: (Path(sys.executable), None))
             launcher.run_launcher(root)
+            assert child.wait(timeout=10) == 0
             assert len(children) == 2
             assert len(confirmations) == 1
             assert opened == [f"http://127.0.0.1:{port}"] * 4

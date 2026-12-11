@@ -24,7 +24,9 @@ PORT = 8000
 BASE_URL = f"http://127.0.0.1:{PORT}"
 ACTIVE_ROOT = PROJECT_ROOT
 MAX_PORT_ATTEMPTS = 20
+RUNTIME_TRANSITION_TIMEOUT = 15
 UNVERIFIED_PORTS: set[int] = set()
+SHUTTING_DOWN_PORTS: set[int] = set()
 REPOSITORY = "JudgePeach/math-question-bank"
 IMPORT_CHECK = (
     "import fastapi,uvicorn,sqlalchemy,greenlet,colorama,multipart,dotenv,"
@@ -109,7 +111,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def read_local(route: str) -> bytes:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    with opener.open(BASE_URL + route, timeout=2) as response:
+    try:
+        response = opener.open(BASE_URL + route, timeout=2)
+    except urllib.error.HTTPError as error:
+        if route != "/healthz" or error.code != 503:
+            raise
+        response = error
+    with response:
         raw = response.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raise ValueError("local response too large")
@@ -181,16 +189,22 @@ def existing_service_ready() -> bool:
             return False
         UNVERIFIED_PORTS.add(PORT)
         health = read_json("/healthz")
-        ready = (
-            isinstance(health, dict) and health.get("ready") is True
+        matches = (
+            isinstance(health, dict)
             and (legacy or health.get("project_instance_id") == version["project_instance_id"])
             and isinstance(version.get("server_instance_id"), str)
             and bool(version["server_instance_id"])
             and health.get("server_instance_id") == version["server_instance_id"]
         )
-        if ready:
+        if matches and health.get("status") == "shutting_down":
+            SHUTTING_DOWN_PORTS.add(PORT)
             UNVERIFIED_PORTS.discard(PORT)
-        return ready
+            return False
+        if matches and health.get("ready") is True:
+            UNVERIFIED_PORTS.discard(PORT)
+            SHUTTING_DOWN_PORTS.discard(PORT)
+            return True
+        return False
     except (OSError, ValueError):
         return False
 
@@ -223,6 +237,25 @@ def port_in_use() -> bool:
         return False
     except OSError:
         return True
+
+
+def wait_for_runtime_transition(root: Path) -> bool:
+    """Wait for this workspace to release its runtime or become ready."""
+    deadline = time.monotonic() + RUNTIME_TRANSITION_TIMEOUT
+    announced = False
+    while True:
+        busy = runtime_is_busy(root)
+        occupied = (busy or PORT in SHUTTING_DOWN_PORTS) and port_in_use()
+        if not busy and not occupied:
+            return False
+        if time.monotonic() >= deadline:
+            raise LauncherError("本目录的题库仍在启动、运行或关闭中；未启动第二份服务。请稍后再试。")
+        if not announced:
+            print("正在等待现有题库完成启动或关闭…", flush=True)
+            announced = True
+        if occupied and existing_service_ready():
+            return True
+        time.sleep(0.25)
 
 
 def open_browser() -> None:
@@ -417,6 +450,7 @@ def run_launcher(root: Path = PROJECT_ROOT) -> None:
     root = Path(root).resolve()
     ACTIVE_ROOT = root
     UNVERIFIED_PORTS.clear()
+    SHUTTING_DOWN_PORTS.clear()
     preferred, fixed = configured_port(root)
     _set_port(preferred)
     if existing_service_ready():
@@ -430,24 +464,28 @@ def run_launcher(root: Path = PROJECT_ROOT) -> None:
         # recovers a missing port cache without consulting old PID records.
         for port in ports:
             _set_port(port)
+            # Windows may wait two seconds for HTTP on an unused loopback port.
+            if not port_in_use():
+                continue
             if existing_service_ready():
                 remember_port(root, port)
                 print(f"题库已经在运行：{BASE_URL}。如刚更新程序，请先在原网页关闭服务再启动。")
                 open_browser()
                 return
-        if runtime_is_busy(root):
-            raise LauncherError(
-                "本目录的题库仍在启动、运行或关闭中；未启动第二份服务。"
-                "如刚更新程序，请先在原题库网页正常关闭服务，再重新启动。"
-            )
-        if preferred in UNVERIFIED_PORTS:
+        _set_port(preferred)
+        if wait_for_runtime_transition(root):
+            remember_port(root, PORT)
+            print(f"题库已经在运行：{BASE_URL}。")
+            open_browser()
+            return
+        occupied = port_in_use()
+        if occupied and preferred in UNVERIFIED_PORTS:
             raise LauncherError(
                 f"端口 {preferred} 上的题库服务尚未就绪或无法确认归属，未启动第二份服务。"
                 "如刚更新程序，请先在原题库网页正常关闭服务，再重新启动。"
             )
-        _set_port(preferred)
         unavailable = set()
-        if port_in_use():
+        if occupied:
             unavailable.add(preferred)
             _choose_another_port(ports, unavailable, preferred)
         python, backup = prepare_python(root)
@@ -460,6 +498,8 @@ def run_launcher(root: Path = PROJECT_ROOT) -> None:
                 break
             except PortBusyError:
                 previous = PORT
+                if previous in UNVERIFIED_PORTS or previous in SHUTTING_DOWN_PORTS:
+                    raise
                 unavailable.add(previous)
                 _choose_another_port(ports, unavailable, previous)
         if backup:
