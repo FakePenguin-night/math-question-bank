@@ -183,7 +183,8 @@ def test_compiler_adds_metadata_and_cache_tracks_the_notice(monkeypatch):
 def test_existing_bundle_api_uses_catalog_aware_packager_without_duplicate_files(tmp_path, monkeypatch):
     from mathbank import export_preflight
     monkeypatch.setattr(export_preflight, "EXPORT_PREFLIGHTS_DIR", tmp_path / "reports")
-    module = ast.parse((PROJECT_ROOT / "main.py").read_text())
+    module = ast.parse((PROJECT_ROOT / "main.py").read_text(encoding="utf-8"))
+    template = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "_paper_export_template")
     node = next(n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == "export_paper_bundle")
     node.decorator_list = []
     from starlette.responses import Response, JSONResponse
@@ -194,9 +195,10 @@ def test_existing_bundle_api_uses_catalog_aware_packager_without_duplicate_files
                  "ExportPreflightError": export_preflight.ExportPreflightError,
                  "UPLOAD_DIR": "unused", "UPLOAD_DIR_REL": "unused",
                  "compile_tex_to_pdf": lambda *args: (b"pdf-result", ""), "METADATA_CACHE": {},
+                 "SHANGHAI_TEMPLATE": paper.SHANGHAI_TEMPLATE,
                  "create_full_bundle_zip_package": paper.create_full_bundle_zip_package,
                  "Response": Response, "JSONResponse": JSONResponse, "PaperExportValidationError": ValueError, "re": re}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "main.py", "exec"), namespace)
+    exec(compile(ast.Module(body=[template, node], type_ignores=[]), "main.py", "exec"), namespace)
     result = namespace["export_paper_bundle"]({"title": "验证", "paper_type": "exam_19", "questions": [{"id": 77}]}, db=None)
     assert result.status_code == 200
     with zipfile.ZipFile(BytesIO(result.body)) as archive:

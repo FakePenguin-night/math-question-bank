@@ -913,11 +913,16 @@ def get_seq_mapping(db: Session, question_ids=None):
 def healthz():
     from mathbank.paths import project_instance_id
 
-    report = readiness_report(engine)
+    if _SHUTDOWN_SCHEDULED.is_set():
+        report = {"ready": False, "status": "shutting_down"}
+    else:
+        report = readiness_report(engine)
+        if _SHUTDOWN_SCHEDULED.is_set():
+            report.update(ready=False, status="shutting_down")
     report["server_instance_id"] = SERVER_INSTANCE_ID
     report["project_instance_id"] = project_instance_id()
     report["pdf_inspector_version"] = get_pdf_inspector_version()
-    return JSONResponse(report, status_code=200 if report["ready"] else 503)
+    return JSONResponse(report, status_code=200 if report["ready"] else 503, headers={"Cache-Control": "no-store"})
 
 @app.get("/")
 def read_index():
@@ -8862,6 +8867,8 @@ def export_paper_pdf(payload: dict, db: Session = Depends(get_db)):
         title = payload.get("title", default_title)
         subtitle = payload.get("subtitle", "")
         target = payload.get("target", "paper")
+        answer_handout = target in ("answers", "practice_answers")
+        is_practice = target in ("practice", "practice_answers")
         include_answers = payload.get("include_answers", False)
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
@@ -8871,28 +8878,40 @@ def export_paper_pdf(payload: dict, db: Session = Depends(get_db)):
         if target == "sheet":
             tex_content = build_answer_sheet_latex(title, subtitle, questions_data)
         else:
-            if target == "practice":
-                paper_type = "practice"
-                include_answers = False
-            tex_content = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=include_answers, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
+            tex_content = build_latex_document(
+                title, subtitle, "practice" if is_practice else paper_type, questions_data,
+                include_answers=include_answers, show_secret=show_secret and not answer_handout,
+                show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []),
+                section_order=payload.get("section_order"), answer_handout=answer_handout,
+            )
 
-        document_key = {"sheet": "answer_sheet", "practice": "practice"}.get(target, "paper")
+        document_key = {"sheet": "answer_sheet", "practice": "practice", "answers": "answers",
+                        "practice_answers": "practice_answers"}.get(target, "paper")
         preflight, image_paths = preflight_paper_export(questions_data,
             {document_key: tex_content}, target="pdf", uploads_dir=UPLOAD_DIR, upload_url_prefix=UPLOAD_DIR_REL,
             **({"template_assets": {PRACTICE_BIRD_FILENAME: STATIC_DIR / PRACTICE_BIRD_FILENAME}}
-               if target == "practice" else {}))
+               if is_practice else {}))
         pdf_bytes, log_or_err = compile_tex_to_pdf(tex_content, image_paths)
         
         if pdf_bytes:
             prefix = target if target in {"sheet", "practice"} else "paper"
             filename = f"{prefix}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
+            disposition = f'inline; filename="{filename}"'
+            if answer_handout or payload.get("download") is True:
+                from urllib.parse import quote
+                safe_title = re.sub(r'[/\\?%*:|"<>\x00-\x1f\x7f]', "_", title.strip()) or "试卷"
+                suffix = ("练习答案与解析" if is_practice else "答案与解析") if answer_handout else "试卷"
+                encoded_filename = quote(f"{safe_title}_{suffix}.pdf", safe="")
+                fallback = "answers" if answer_handout else prefix
+                disposition = f"attachment; filename=\"{fallback}.pdf\"; filename*=utf-8''{encoded_filename}"
             return Response(content=pdf_bytes, media_type="application/pdf", headers={
                 "X-Export-Preflight-ID": preflight["id"],
-                "Content-Disposition": f'inline; filename="{filename}"'
+                "Content-Disposition": disposition,
             })
         else:
             diagnostic = explain_latex_compile_error(log_or_err, tex_content)
-            diagnostic["document"] = {"sheet": "答题卡", "practice": "练习作业"}.get(
+            diagnostic["document"] = {"sheet": "答题卡", "practice": "练习作业",
+                                      "answers": "参考答案与解析", "practice_answers": "练习答案与解析"}.get(
                 target, "参考答案与解析" if include_answers else "试卷正文")
             return JSONResponse(
                 content={
@@ -8944,7 +8963,7 @@ def get_pandoc_install_status(task_id: str):
 
 @app.post("/api/paper/export/word")
 def export_paper_word(payload: dict, db: Session = Depends(get_db)):
-    """导出包含试卷正文与含答案解析两个 Word 文件的 ZIP 压缩包。"""
+    """下载单份 DOCX，或为旧客户端生成两份文档的 ZIP。"""
     try:
         paper_type = _paper_export_template(payload)
         default_title = "上海高中数学模拟试卷" if paper_type == SHANGHAI_TEMPLATE else "2026年高中数学模拟考试试卷"
@@ -8967,6 +8986,7 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
                 paper_type,
                 questions_data,
                 include_answers=include_answers,
+                inline_answers=payload.get("inline_answers") is True,
                 show_secret=show_secret,
                 show_notice=show_notice,
                 uploads_dir=UPLOAD_DIR,

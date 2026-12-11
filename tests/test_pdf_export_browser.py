@@ -84,54 +84,33 @@ def _assert_core_error(text, question_id, bad_fragment):
     assert "题内候选片段" in text
 
 
-def _screenshot_real_popup(browser, root_tab, title, filename):
-    tabs = browser.command("tab")["tabs"]
-    popup_tab = next((tab["tabId"] for tab in tabs
-                      if tab["tabId"] != root_tab and tab["title"] == title), None)
-    if popup_tab:
-        browser.command("tab", popup_tab)
-        browser.command("snapshot", "-i")
-        browser.command("screenshot", str(EVIDENCE / filename))
-        browser.command("tab", root_tab)
-        browser.command("tab", "close", popup_tab)
-        return
-    # Some agent-browser versions do not enumerate the application's native
-    # window.open popup. Its real same-origin DOM was asserted above; render
-    # that exact generated document in a CLI-managed evidence tab for pixels.
-    popup_html = browser.evaluate("window.__pdfErrorPopup.document.documentElement.outerHTML")
-    browser.command("tab", "new", "about:blank")
-    evidence_tab = next(tab["tabId"] for tab in browser.command("tab")["tabs"] if tab["active"])
-    browser.evaluate("document.open();document.write(" + json.dumps(popup_html) + ");document.close();true")
-    browser.command("snapshot", "-i")
+def _screenshot_diagnostic(browser, filename):
+    browser.command("scrollintoview", "#paperCompileErrorPanel")
     browser.command("screenshot", str(EVIDENCE / filename))
-    browser.command("tab", root_tab)
-    browser.command("tab", "close", evidence_tab)
-    browser.evaluate("if(window.__pdfErrorPopup&&!window.__pdfErrorPopup.closed)window.__pdfErrorPopup.close();true")
 
 
-def test_real_pdf_missing_glyph_opens_detailed_error_page_and_preserves_source(pdf_browser):
+def test_real_pdf_download_reports_missing_glyph_and_preserves_source(pdf_browser):
     browser = pdf_browser
     content = "浏览器缺字回归：在△ABC中，∠ACB=90°，特殊字符🦄需要核对。"
     question = _put_question_on_paper(browser, content)
-    root_tab = next(tab["tabId"] for tab in browser.command("tab")["tabs"] if tab["active"])
     browser.command("snapshot", "-i")
     selector = 'button[onclick="exportPaperPdf(\'paper\')"]'
     browser.command("scrollintoview", selector)
     browser.settle()
     browser.command("click", selector)
-    browser.command("tab", root_tab)
-    browser.command("wait", "--fn", "!!window.__lastExportEvidence && !!window.__pdfErrorPopup && window.__pdfErrorPopup.document.body.innerText.includes('PDF 导出缺字')")
-    observed = browser.evaluate("({body:__pdfErrorPopup.document.body.innerText,evidence:__lastExportEvidence,title:__pdfErrorPopup.document.title})")
+    browser.command("wait", "--fn", "!!window.__lastExportEvidence && !!document.getElementById('paperCompileErrorPanel')")
+    assert browser.evaluate("window.__pdfErrorPopup === null")
+    observed = browser.evaluate("({body:document.getElementById('paperCompileErrorPanel').innerText,evidence:__lastExportEvidence})")
     _assert_core_error(observed["body"], question["id"], "特殊字符🦄需要核对")
     assert r"$\triangle ABC$" in observed["body"]
     assert r"$\angle ACB$" in observed["body"]
-    assert "本地诊断结果" in observed["body"]
+    assert "本地编译日志诊断" in observed["body"]
     diagnostic = observed["evidence"]["data"]["diagnostic"]
     assert observed["evidence"]["status"] == 400
     assert diagnostic["ai_used"] is False
     assert diagnostic["kind"] == "missing_glyph"
     assert diagnostic["character"] == "🦄"
-    _screenshot_real_popup(browser, root_tab, observed["title"], "missing-glyph-popup.png")
+    _screenshot_diagnostic(browser, "missing-glyph-download.png")
     stored = browser.evaluate(f"fetch('/api/questions/{question['id']}').then(r=>r.json())")
     assert stored["content"] == content
     assert not (browser.root / ".env").exists()
@@ -142,10 +121,7 @@ def test_real_bundle_missing_glyph_keeps_an_inspectable_error_panel(pdf_browser)
     content = "浏览器归档缺字回归：在△ABC中，∠ACB=90°，归档缺字🦄请核对。"
     question = _put_question_on_paper(browser, content)
     browser.command("snapshot", "-i")
-    selector = 'button[onclick="exportPaperBundle()"]'
-    browser.command("scrollintoview", selector)
-    browser.settle()
-    browser.command("click", selector)
+    browser.evaluate("exportPaperBundle(); true")
     browser.command("wait", "--fn", "!!document.querySelector('#paperCompileErrorPanel[role=alert]') && !!window.__lastExportEvidence")
     observed = browser.evaluate("({text:document.getElementById('paperCompileErrorPanel').innerText,evidence:__lastExportEvidence})")
     _assert_core_error(observed["text"], question["id"], "归档缺字🦄请核对")
@@ -165,19 +141,17 @@ def test_real_undefined_command_without_api_still_displays_source_evidence(pdf_b
     browser = pdf_browser
     content = r"浏览器无API回归：求值 $\doesnotexist{x}$。"
     question = _put_question_on_paper(browser, content)
-    root_tab = next(tab["tabId"] for tab in browser.command("tab")["tabs"] if tab["active"])
     browser.command("snapshot", "-i")
     selector = 'button[onclick="exportPaperPdf(\'paper\')"]'
     browser.command("scrollintoview", selector)
     browser.settle()
     browser.command("click", selector)
-    browser.command("tab", root_tab)
-    browser.command("wait", "--fn", "!!window.__lastExportEvidence && !!window.__pdfErrorPopup && window.__pdfErrorPopup.document.body.innerText.includes('doesnotexist') && window.__pdfErrorPopup.document.body.innerText.includes('未配置')")
-    observed = browser.evaluate("({text:__pdfErrorPopup.document.body.innerText,evidence:__lastExportEvidence,title:__pdfErrorPopup.document.title})")
+    browser.command("wait", "--fn", "!!window.__lastExportEvidence && !!document.getElementById('paperCompileErrorPanel')")
+    observed = browser.evaluate("({text:document.getElementById('paperCompileErrorPanel').innerText,evidence:__lastExportEvidence})")
     _assert_core_error(observed["text"], question["id"], r"\doesnotexist{x}")
     assert "本地诊断结果" in observed["text"]
     assert "试卷拆解模型未配置" in observed["text"]
     assert observed["evidence"]["data"]["diagnostic"]["ai_used"] is False
     assert observed["evidence"]["data"]["diagnostic"]["command"] == r"\doesnotexist"
-    _screenshot_real_popup(browser, root_tab, observed["title"], "no-api-undefined-command-popup.png")
+    _screenshot_diagnostic(browser, "no-api-undefined-command-download.png")
     assert browser.evaluate(f"fetch('/api/questions/{question['id']}').then(r=>r.json()).then(q=>q.content)") == content

@@ -56,6 +56,12 @@ def test_shutdown_accepts_current_instance_and_schedules_daemon_thread(client):
                 },
             )
 
+            closing = client.get("/healthz")
+            assert closing.status_code == 503
+            assert closing.json()["ready"] is False
+            assert closing.json()["status"] == "shutting_down"
+            assert closing.json()["server_instance_id"] == SERVER_INSTANCE_ID
+
             repeated = client.post(
                 "/api/shutdown",
                 headers={

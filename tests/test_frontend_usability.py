@@ -2523,12 +2523,12 @@ def test_paper_cart_actions_reject_changed_hydration_snapshot_and_are_single_fli
         "function finishPaperAction(actionKey)",
         "isPaperCartSnapshotCurrent(expectedSignature, actionLabel)",
         "beginPaperAction(actionKey, `导出${targetName} PDF`)",
-        "beginPaperAction(actionKey, '导出 Word 试卷')",
+        "beginPaperAction(actionKey, actionLabel)",
         "beginPaperAction(actionKey, '打包导出 LaTeX 资源')",
         "beginPaperAction(actionKey, '保存试卷')",
         "beginPaperAction(actionKey, '导出历史试卷 PDF')",
         "ensurePaperCartReady(`导出${targetName} PDF`, expectedCartSignature)",
-        "ensurePaperCartReady('导出 Word 试卷', expectedCartSignature)",
+        "ensurePaperCartReady(actionLabel, expectedCartSignature)",
         "ensurePaperCartReady('打包导出 LaTeX 资源', expectedCartSignature)",
         "ensurePaperCartReady('保存试卷', expectedCartSignature)",
         "const complete = await ensureCartQuestionsLoaded({ revalidateAll: true })",
@@ -2952,7 +2952,7 @@ def test_word_export_prepares_pandoc_once_and_can_continue_in_compatibility_mode
         "fetch('/api/runtime/pandoc/install', { method: 'POST' })",
         "pollPandocInstall(state.task_id)",
         "await ensurePandocForWordExport()",
-        "await generateAndDownloadWord(payload)",
+        "await generateAndDownloadWord(payload, expectedCartSignature, actionLabel)",
         "decision === 'compatibility'",
     ):
         assert marker in paper_source
@@ -2960,16 +2960,21 @@ def test_word_export_prepares_pandoc_once_and_can_continue_in_compatibility_mode
 
 def test_word_export_warns_when_download_contains_unconverted_formulas():
     source = _read(STATIC_JS_DIR / "paper.js")
-    download = source[source.index("    async function generateAndDownloadWord(payload)"):
+    download = source[source.index("    async function generateAndDownloadWord("):
                       source.index("    window.exportPaperWord =")]
     script = r"""
 const assert = require('node:assert/strict');
 const toasts = [];
 let downloads = 0;
 global.window = { showToast(message, kind) { toasts.push({message, kind}); } };
-global.document = { createElement() { return {click() { downloads++; }}; } };
-global.fetch = async () => new Response(new Blob(['zip']), {
-    headers: {'X-Word-Native-Formulas': '8', 'X-Word-Failed-Formulas': '3'}
+function isPaperCartSnapshotCurrent() { return true; }
+function downloadPaperAttachment(_response, _blob, name) {
+    assert.equal(name, '试卷.docx');
+    downloads++;
+}
+global.fetch = async () => new Response(new Blob(['docx']), {
+    headers: {'X-Word-Native-Formulas': '8', 'X-Word-Failed-Formulas': '3',
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
 });
 """ + download + r"""
 (async () => {
@@ -2988,7 +2993,7 @@ global.fetch = async () => new Response(new Blob(['zip']), {
 def test_rejoined_pandoc_install_failure_allows_retry_compatibility_and_cancel():
     source = _read(STATIC_JS_DIR / "paper.js")
     helpers = source[source.index("    function resetPandocInstallModal()"):
-                     source.index("    async function generateAndDownloadWord(payload)")]
+                     source.index("    async function generateAndDownloadWord(")]
     node = shutil.which("node")
     assert node, "Node.js is required for the frontend executable regression"
     script = FRONTEND_TIMEOUTS + r"""

@@ -992,50 +992,6 @@ html.init-ws-paper #appNavPaper {
     line-height: 1.45;
 }
 
-@media screen {
-    #paperPrintOutput.paper-answer-print {
-        /* Measure at the same width the browser will use for A4 printing. */
-        display: block;
-        position: fixed;
-        top: 0;
-        right: 100%;
-        width: calc(210mm - 2in);
-        visibility: hidden;
-        pointer-events: none;
-    }
-}
-
-.paper-answer-print {
-    color: #0f172a;
-    background: #fff;
-    font: var(--paper-body-size, 14px)/1.65 "Times New Roman", "Songti SC", SimSun, serif;
-    overflow-wrap: anywhere;
-}
-.paper-answer-print header { margin-bottom: 18px; text-align: center; }
-.paper-answer-print h1 {
-    font-size: var(--paper-title-size, 24px);
-    font-weight: 700;
-    line-height: 1.35;
-}
-.paper-answer-print header p { margin-top: 4px; font-size: 17px; }
-.paper-answer-print :is(header, h2, h3) { page-break-after: avoid; break-after: avoid-page; }
-.paper-answer-print h2 { margin: 16px 0 7px; padding-bottom: 3px; border-bottom: 1px solid #aaa; font-weight: 700; }
-.paper-answer-print h3 { margin: 8px 0 2px; font-weight: 700; }
-.paper-print-answer-content { orphans: 2; widows: 2; }
-#paperPrintOutput .paper-print-answer-content .katex { font-size: 1em; color: inherit !important; }
-#paperPrintOutput .paper-print-answer-content :is(.katex-display, .choices-math-scroll, .overflow-x-auto) { overflow: visible; }
-#paperPrintOutput .paper-print-answer-content .choices-math-scroll { max-width: none; }
-.paper-print-answer-content :is(.katex-display, tr, img) { page-break-inside: avoid; break-inside: avoid; }
-.paper-print-answer-content table { display: table; margin-inline: auto; box-shadow: none; }
-#paperPrintOutput .paper-print-answer-content :is(table, th, td) {
-    color: inherit !important;
-    background: #fff !important;
-    border-color: #aaa !important;
-}
-.paper-print-answer-content :is(th, td, pre) { white-space: pre-wrap; }
-.paper-print-answer-content img { max-width: 100%; max-height: 175mm; border: 0; box-shadow: none; }
-.paper-print-answer-content > img { display: block; margin: 8px auto; }
-
 @media print {
     html.printing-paper,
     html.printing-paper body {
@@ -1122,11 +1078,10 @@ html.init-ws-paper #appNavPaper {
 .paper-math-ending { white-space: nowrap; }
 .paper-math-ending .katex-html { white-space: normal; }
 .paper-question-content .katex-display { padding-block: .35rem; }
-:is(.paper-question-content, .paper-print-answer-content) .paper-subquestion-list {
+.paper-question-content .paper-subquestion-list {
     padding-inline-start: 30px;
     margin-block: 6px 4px;
 }
-.paper-print-answer-content .paper-subquestion-list { padding-inline-start: 38px; }
 .paper-written-question .paper-subquestion-list { padding-inline-start: calc(30px + var(--paper-paragraph-indent)); }
 .paper-written-question .paper-subquestion-list .paper-subquestion-list { padding-inline-start: 2em; }
 .paper-subquestion-list .paper-subquestion-list { padding-inline-start: 2em; }
@@ -6329,9 +6284,8 @@ button[aria-disabled="true"]:hover,
 }
 .paper-primary-actions, .paper-export-actions { display: grid; gap: 8px; }
 .paper-primary-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.paper-export-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.paper-primary-actions > button, .paper-export-actions > button, .paper-answer-sheet-action { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px !important; padding: 8px 6px; border-radius: 10px; }
-.paper-answer-sheet-action { width: 100%; }
+.paper-export-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.paper-primary-actions > button, .paper-export-actions > button { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px !important; padding: 8px 6px; border-radius: 10px; }
 .paper-preview-actions .paper-empty-hint { margin: 4px 0; }
 .paper-preview-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
 .paper-clear-action:hover:not(:disabled) { color: #be123c; border-color: #fda4af; }
