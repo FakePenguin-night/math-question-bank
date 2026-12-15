@@ -250,9 +250,14 @@ def _find_command(error: str, line_text: str, context: str, line_number: int | N
         error_start = log_text.lower().find("undefined control sequence")
         error_context = log_text[max(0, error_start):max(0, error_start) + 2400]
         error_context = re.split(r"(?m)^! |^.*\.(?:tex|sty|cls):\d+:", error_context, maxsplit=1)[0]
-        recent = re.search(r"<recently read>\s*\\([A-Za-z@]+)", error_context)
+        recent = re.search(r"<recently read>\s*\\((?:[^\W\d]|@)+)", error_context)
         if recent:
             return recent.group(1)
+        # A captured question environment may report l.N at its closing
+        # delimiter. The expansion line ends at the actual offending token.
+        expanded = re.search(r"(?m)^<argument>[^\r\n]*\\((?:[^\W\d]|@)+)[ \t]*$", error_context)
+        if expanded:
+            return expanded.group(1)
         # TeX's l.N diagnostic stops immediately after the offending token.
         stopped = re.search(r"\\([A-Za-z@]+)\s*$", line_text)
         if stopped:

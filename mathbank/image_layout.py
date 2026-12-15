@@ -5,6 +5,7 @@ import re
 
 IMAGE_RE = re.compile(r"!\[.*?\]\(([^)]+)\)")
 ENV_RE = re.compile(r"\\(begin|end)\{(tabular\*?|tabularx|longtable|tblr|longtblr|talltblr|choices)\}")
+PLAIN_OPTION_LABEL_RE = re.compile(r"(?:^|[\r\n])[ \t]*[A-DＡ-Ｄ][.．、:：)）]\s*\Z")
 # Explicit sizes describe two intentionally different image roles. Keep auto
 # sizing contextual: editor previews, detached groups and right-side figures
 # have different readability/space constraints. These physical limits must match
@@ -23,11 +24,15 @@ def image_key(path: str) -> str:
 
 
 def split_image_anchors(content: str) -> tuple[str, str]:
-    """Detach only the final image cluster outside a table/choices environment."""
+    """Detach only a final image cluster that does not belong to an option or table."""
     source = str(content or "")
     end = len(source)
     for match in reversed(list(IMAGE_RE.finditer(source))):
         if source[match.end():end].strip():
+            break
+        if PLAIN_OPTION_LABEL_RE.search(source, 0, match.start()):
+            # Legacy imports can put D. on its own line before the option images.
+            end = len(source)
             break
         stack = []
         for env in ENV_RE.finditer(source[:match.start()]):

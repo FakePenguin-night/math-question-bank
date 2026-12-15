@@ -163,6 +163,20 @@ def test_native_xetex_strict_period_and_hard_wrapped_font_name():
     assert record["line_number"] == 8
 
 
+def test_delayed_error_reports_the_unicode_command_in_expansion():
+    source = "\n".join([
+        "% MathBank-Question-ID: 83", "% MathBank-Question-Number: 2",
+        "% MathBank-Field: content", r"\begin{question}",
+        r"结果为\fillin平方分米。", r"\end{question}", "% MathBank-Question-End",
+    ])
+    log = ("./paper.tex:6: Undefined control sequence.\n"
+           "<argument> ...结果为\\fillin平方分米 \n"
+           "                     。\nl.6 \\end\n {question}")
+    report = build_local_latex_diagnostic(log, source)
+    assert report["command"] == r"\fillin平方分米"
+    assert report["question_id"] == "83"
+
+
 def test_delayed_question_body_error_finds_a_bounded_candidate_in_the_correct_field():
     source = "\n".join([
         "% MathBank-Question-ID: 83", "% MathBank-Question-Number: 2",

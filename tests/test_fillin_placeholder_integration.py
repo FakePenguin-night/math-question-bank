@@ -77,3 +77,10 @@ def test_non_placeholder_triangle_and_underline_remain_exact():
     for value in (r"甲为▲，乙为△。", r"\underline{▲}", r"\underline{AB}",
                   r"\fillin[2cm]\underline{▲}\fillin", r"$\fillin\underline{▲}\fillin$"):
         assert normalize_fillin_placeholder_clusters(value) == value
+
+
+def test_xelatex_fillin_boundary_before_chinese_units():
+    assert clean_content_for_latex(r"结果为\fillin平方分米。") == r"结果为\fillin{}平方分米。"
+    assert clean_content_for_latex(r"结果为\fillin[width=2cm]厘米。") == r"结果为\fillin[width=2cm]厘米。"
+    assert clean_content_for_latex(r"示例：\verb|\fillin平方分米|。") == r"示例：\verb|\fillin平方分米|。"
+    assert clean_content_for_latex(r"结果为\fillin．") == r"结果为\fillin．"

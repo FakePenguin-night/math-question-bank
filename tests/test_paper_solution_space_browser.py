@@ -58,3 +58,42 @@ def test_switching_to_exam_19_restores_compact_defaults(browser):
     browser.settle()
     assert browser.evaluate("PaperStore.cart.map(q=>q.solution_space)")==['0.0','0.0']
     assert browser.evaluate("document.querySelectorAll('.paper-solution-continuation').length")==0
+
+
+def test_objective_settings_control_preview_and_keep_choice_options_before_space(browser):
+    browser.evaluate(r"""MathBankBrowserChecks.seed(3,1);
+        PaperStore.meta.paper_type='quiz';
+        PaperStore.meta.show_notice=false;
+        PaperStore.meta.objective_solution_spaces={choice:0, fill_in_blank:0};
+        PaperStore.questionsMap[2].question_type='fill_in_blank';
+        PaperStore.questionsMap[2].content=String.raw`计算结果为\fillin。`;
+        PaperStore.questionsMap[3].question_type='multi_choice';
+        for (const item of PaperStore.cart) item.solution_space=7;
+        renderPaperCanvas();true""")
+    browser.settle()
+    assert browser.evaluate("document.querySelectorAll('[data-solution-space-zone-qid]').length") == 0
+    browser.evaluate("window.testPaperExportActions = document.querySelector('.paper-export-actions');true")
+    for kind, size in (("fill_in_blank", "30"), ("choice", "1.2")):
+        browser.command("fill", f'[data-objective-space="{kind}"]', size)
+        browser.command("press", "Tab")
+        browser.settle()
+    result = browser.evaluate("""({
+        zones: [...document.querySelectorAll('[data-solution-space-zone-qid]')].map(zone =>
+            [zone.dataset.solutionSpaceZoneQid, Number(zone.dataset.solutionSpaceCm)]),
+        order: MathBankBrowserChecks.measure().flatMap(page => page.questions.map(q => q.id)),
+        continuation: Boolean(document.querySelector('[data-solution-space-continuation-qid="2"]')),
+        sameExportActions: document.querySelector('.paper-export-actions') === window.testPaperExportActions,
+        choicesBeforeSpace: [...document.querySelectorAll('[data-qtype="single_choice"],[data-qtype="multi_choice"]')]
+            .filter(node => node.matches('.paper-q-item')).every(node => {
+                const options = node.querySelector('.paper-choice-options-row');
+                const space = node.querySelector('[data-solution-space-zone-qid]');
+                return options && space && options.compareDocumentPosition(space) & Node.DOCUMENT_POSITION_FOLLOWING;
+            }),
+        stored: JSON.parse(localStorage.getItem('mathbank_paper_meta')).objective_solution_spaces
+    })""")
+    assert result["zones"] == [["1", 1.2], ["2", 30], ["3", 1.2]]
+    assert result["order"] == [1, 2, 3]
+    assert result["continuation"]
+    assert result["sameExportActions"]
+    assert result["choicesBeforeSpace"]
+    assert result["stored"] == {"choice": 1.2, "fill_in_blank": 30}

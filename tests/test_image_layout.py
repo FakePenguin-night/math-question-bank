@@ -32,6 +32,9 @@ def question(content=SOURCE, **overrides):
 
 @pytest.mark.parametrize('source,tail', [(SOURCE, B), (f'{A}\n后文', ''),
     (f'前文\n{A}\n{B}', f'{A}\n{B}'),
+    (f'题干\r\nD.\r\n\r\n{A}', ''),
+    (f'题干\nＢ． {A}\n\nD.\n\n{B}\n\n{A}', ''),
+    (f'题干\nD.\n{A}\n\n另有参考图。\n\n{B}', B),
     (rf'\begin{{tabular}}{{c}}{A}\end{{tabular}}'+ '\n'+B, B),
     (rf'\begin{{tabular}}{{c}}{A}', ''),
     (f'题干{A}'+r'\begin{choices}\item 1\end{choices}', '')])

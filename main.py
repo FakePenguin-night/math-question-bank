@@ -8681,8 +8681,10 @@ app.include_router(create_paper_router(
 ))
 
 
-def _prepare_paper_export_questions(questions_input, db: Session) -> list[dict]:
-    return prepare_paper_export_questions(questions_input, db, get_active_version_code)
+def _prepare_paper_export_questions(questions_input, db: Session, *, objective_solution_spaces=None) -> list[dict]:
+    return prepare_paper_export_questions(
+        questions_input, db, get_active_version_code, objective_solution_spaces=objective_solution_spaces,
+    )
 
 
 def _paper_export_template(payload: dict) -> str:
@@ -8712,7 +8714,9 @@ def export_paper_tex(payload: dict, db: Session = Depends(get_db)):
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         questions_input = payload.get("questions", [])
-        questions_data = _prepare_paper_export_questions(questions_input, db)
+        questions_data = _prepare_paper_export_questions(
+            questions_input, db, objective_solution_spaces=payload.get("objective_solution_spaces"),
+        )
                 
         tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
         tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
@@ -8752,7 +8756,9 @@ def export_paper_bundle(payload: dict, db: Session = Depends(get_db)):
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         questions_input = payload.get("questions", [])
-        questions_data = _prepare_paper_export_questions(questions_input, db)
+        questions_data = _prepare_paper_export_questions(
+            questions_input, db, objective_solution_spaces=payload.get("objective_solution_spaces"),
+        )
                 
         tex_main = build_latex_document(title, subtitle, paper_type, questions_data, include_answers=False, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
         tex_ans = build_latex_document(title + " (参考答案与解析)", subtitle, paper_type, questions_data, include_answers=True, show_secret=show_secret, show_notice=show_notice, question_types=METADATA_CACHE.get("question_types", []), section_order=payload.get("section_order"))
@@ -8873,7 +8879,9 @@ def export_paper_pdf(payload: dict, db: Session = Depends(get_db)):
         show_secret = payload.get("show_secret", True)
         show_notice = payload.get("show_notice", True)
         questions_input = payload.get("questions", [])
-        questions_data = _prepare_paper_export_questions(questions_input, db)
+        questions_data = _prepare_paper_export_questions(
+            questions_input, db, objective_solution_spaces=payload.get("objective_solution_spaces"),
+        )
                 
         if target == "sheet":
             tex_content = build_answer_sheet_latex(title, subtitle, questions_data)
@@ -8974,7 +8982,9 @@ def export_paper_word(payload: dict, db: Session = Depends(get_db)):
         questions_input = payload.get("questions", [])
         as_single_docx = bool(payload.get("as_single_docx", False))
         include_answers = bool(payload.get("include_answers", False))
-        questions_data = _prepare_paper_export_questions(questions_input, db)
+        questions_data = _prepare_paper_export_questions(
+            questions_input, db, objective_solution_spaces=payload.get("objective_solution_spaces"),
+        )
 
         from urllib.parse import quote
         safe_title = re.sub(r'[/\\?%*:|"<>]', "_", title.strip()) or "试卷"

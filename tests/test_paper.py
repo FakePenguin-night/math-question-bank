@@ -772,3 +772,47 @@ def test_saved_paper_restores_exact_answer_lines(client, db_session):
     payload["questions"][0]["solution_space_lines"] = True
     assert client.post("/api/paper/save", json=payload, headers=headers).status_code == 400
     assert client.post("/api/paper/export/pdf", json=payload, headers=headers).status_code == 400
+
+
+@pytest.mark.parametrize("paper_type", ["exam", "quiz"])
+def test_objective_space_persists_and_reaches_pdf_and_word_exports(client, db_session, paper_type):
+    fillin = Question(content="FILLMARK", question_type="fill_in_blank", difficulty="normal",
+                      answer_markdown="FILLANSWER")
+    choice = Question(content="CHOICEMARK", question_type="multi_choice", difficulty="normal",
+                      answer_markdown="CHOICEANSWER")
+    db_session.add_all([fillin, choice])
+    db_session.commit()
+    headers = {"X-Local-Token": LOCAL_TOKEN}
+    payload = {
+        "title": "客观题留白", "paper_type": paper_type,
+        "questions": [{"id": q.id, "solution_space": 7} for q in (fillin, choice)],
+        "objective_solution_spaces": {"fill_in_blank": "2.5", "choice": "1.2"},
+    }
+    saved = client.post("/api/paper/save", json=payload, headers=headers)
+    assert saved.status_code == 200
+    paper = client.get(f'/api/papers/{saved.json()["paper_id"]}').json()["data"]
+    assert paper["objective_solution_spaces"] == {"fill_in_blank": 2.5, "choice": 1.2}
+
+    from docx import Document
+    from docx.enum.text import WD_LINE_SPACING
+
+    for answers in (False, True):
+        with patch("main.compile_tex_to_pdf", return_value=(b"%PDF-1.7\n", "")) as compile_pdf:
+            pdf = client.post("/api/paper/export/pdf", headers=headers, json={
+                **payload, "target": "answers" if answers else "paper",
+            })
+        assert pdf.status_code == 200
+        tex = compile_pdf.call_args.args[0]
+        assert (r"\mathbanksolutionspace{2.5cm}" in tex) is not answers
+        assert (r"\mathbanksolutionspace{1.2cm}" in tex) is not answers
+        assert r"\mathbanksolutionspace{7.0cm}" not in tex
+
+        word = client.post("/api/paper/export/word", headers=headers, json={
+            **payload, "as_single_docx": True, "include_answers": answers, "inline_answers": answers,
+        })
+        assert word.status_code == 200
+        doc = Document(io.BytesIO(word.content))
+        blank_cm = sum(p.paragraph_format.line_spacing.cm for p in doc.paragraphs
+                       if not p.text and p.paragraph_format.line_spacing_rule == WD_LINE_SPACING.EXACTLY)
+        assert blank_cm == pytest.approx(0 if answers else 3.7, abs=.02)
+        assert any("FILLANSWER" in p.text for p in doc.paragraphs) is answers

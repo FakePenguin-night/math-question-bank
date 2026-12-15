@@ -30,6 +30,65 @@ def _draft(browser, content):
     browser.command("wait", "--fn", "!questionDetailLoading && !document.getElementById('editorSection').classList.contains('hidden')")
 
 
+def test_stored_plain_choice_image_alignment_preserves_option_and_persists(browser):
+    browser.command("set", "viewport", "1600", "1100")
+    urls = [_image(browser, f"stored-choice-layout-{label}")[1] for label in "abcd"]
+    content = "选择符合条件的图像。\n\n" + "\n\n".join(
+        (f"{label}.\n\n" if label != "A" else "") + f"![{label}]({url})"
+        for label, url in zip("ABCD", urls)
+    )
+    question_id = browser.evaluate(r"""(async () => {
+        selectWorkspace('bank', '题库管理');
+        const compulsory = Object.keys(categoryTree)[0], chapter = Object.keys(categoryTree[compulsory])[0];
+        const form = new FormData();
+        Object.entries({content: FIXTURE, question_type: 'single_choice', difficulty: 'medium',
+            category_compulsory: compulsory, category_chapter: chapter})
+            .forEach(([key, value]) => form.append(key, value));
+        const response = await fetch('/api/questions', {method: 'POST', body: form});
+        const data = await response.json();
+        if (!response.ok) throw Error(JSON.stringify(data));
+        selectQuestion(data.question, {silent:true});
+        return data.question.id;
+    })()""".replace("FIXTURE", json.dumps(content)))
+    original = browser.evaluate(f"fetch('/api/questions/{question_id}').then(r=>r.json()).then(q=>q.content)")
+    browser.command("wait", "--fn", "!document.getElementById('editQuestionFromPreviewBtn').disabled && !questionDetailLoading")
+    browser.command("click", "#editQuestionFromPreviewBtn")
+    browser.command("click", '[data-editor-panel-target="content"]')
+    browser.command("click", "#contentTabBtn-manual")
+    browser.command("wait", "--fn", "document.querySelector('#contentPreview img[alt=D]')?.naturalWidth === 40")
+    target = "#contentPreview img[alt=D]"
+    browser.command("scrollintoview", target)
+    browser.command("click", target)
+    browser.command("wait", "--fn", "Boolean(document.getElementById('editorFigureLayoutPopover'))")
+    assert browser.evaluate("editorFigureLayoutPopover.dataset.imageKey") == "stored-choice-layout-d.png"
+    browser.command("click", "#editorFigureLayoutPopover button[aria-label='插图位置：当前位置居右']")
+    browser.command("wait", "--fn", "Boolean(document.querySelector('#contentPreview .mb-inline-image-align-right img[alt=D]'))")
+    positions = browser.evaluate("""(() => {
+        const preview = document.getElementById('contentPreview');
+        const images = [...preview.querySelectorAll('img')];
+        return images.map(image => {
+            const rect = image.getBoundingClientRect(), wrapper = image.parentElement;
+            return {label: image.alt, left: rect.left, top: rect.top, bottom: rect.bottom,
+                align: getComputedStyle(wrapper).textAlign, classes: wrapper.className};
+        });
+    })()""")
+    assert [image["label"] for image in positions] == list("ABCD"), positions
+    assert positions[3]["align"] == "right", positions
+    assert positions[3]["left"] > positions[2]["left"] + 20, positions
+    assert positions[3]["top"] > positions[2]["bottom"], positions
+    assert browser.evaluate("saveQuestion(true)") is True
+    stored = browser.evaluate(f"fetch('/api/questions/{question_id}').then(r=>r.json())")
+    assert stored["content"] == original
+    assert stored["figure_align_custom"] is False
+    assert stored["image_layouts"] == {"stored-choice-layout-d.png": {"align": "right", "size": "auto"}}
+    browser.command("reload")
+    browser.command("wait", "--fn", "typeof selectQuestion === 'function'")
+    browser.evaluate(f"selectWorkspace('bank', '题库管理'); selectQuestion({{id:{question_id}}}, {{silent:true}}); true")
+    browser.command("wait", "--fn", f"!questionDetailLoading && EditorState.questionId === {question_id}")
+    browser.command("wait", "--fn", "document.querySelector('#contentPreview .mb-inline-image-align-right img[alt=D]')?.naturalWidth === 40")
+    assert browser.evaluate("document.querySelector('#paperContent .mb-inline-image-align-right img[alt=D]') !== null")
+
+
 def test_cut_restore_draft_reload_and_recover_original_image(browser):
     path, url = _image(browser, "draft-undo-browser")
     content = f"撤销图片回归：已知示意图。\n![图]({url})"
