@@ -1,4 +1,4 @@
-"""Short graphic questions stay together; long bodies and answer space can split."""
+"""Short questions stay together; long bodies and answer space can split."""
 
 import copy
 import os
@@ -74,6 +74,16 @@ def test_inline_graphics_and_choices_are_part_of_the_measured_body():
     assert body.index(r"\end{choices}") < body.index(r"\mathbankendquestionbody")
 
 
+def test_text_only_questions_keep_options_inside_and_writing_space_outside():
+    item = _item(5, r"FIFTHSTEM \begin{choices}\item CHOICEONE\item CHOICELAST\end{choices}",
+                 qtype="single_choice")
+    item["objective_solution_space"] = 2
+    body = _body(_tex([item]), 5)
+    assert body.index(r"\mathbankbeginquestionbody") < body.index("FIFTHSTEM")
+    assert body.index("CHOICELAST") < body.index(r"\mathbankendquestionbody")
+    assert body.index(r"\mathbankendquestionbody") < body.index(r"\mathbanksolutionspace{2.0cm}")
+
+
 def test_question_and_field_markers_follow_actual_template_numbering():
     items = [
         _item(101, "A", qtype="single_choice"),
@@ -144,7 +154,7 @@ def test_native_short_stem_figure_and_options_move_to_the_same_next_page(tmp_pat
     items = [_item(1, "PRECEDING", qtype=qtype), _item(2, content, qtype=qtype)]
     tex = _tex(items)
     tex = tex.replace("% MathBank-Question-ID: 2\n",
-                      "\\par\\vspace*{17cm}\\par\n% MathBank-Question-ID: 2\n", 1)
+                      "\\par\\vspace*{19cm}\\par\n% MathBank-Question-ID: 2\n", 1)
     document, log = _native_compile(tex, tmp_path)
     pages = [page.get_text() for page in document]
     assert len(document) == 2
@@ -161,6 +171,34 @@ def test_native_short_stem_figure_and_options_move_to_the_same_next_page(tmp_pat
         baseline, _ = _native_compile(old_flow, tmp_path / "baseline-unbound")
         assert "SHORTSTEM" in baseline[0].get_text()
         assert not baseline[0].get_images() and baseline[1].get_images()
+
+
+@NATIVE
+@pytest.mark.parametrize(("paper_type", "preceding_space"), [("exam", "12cm"), ("quiz", "14cm")])
+def test_native_fifth_text_question_moves_as_a_unit(tmp_path, paper_type, preceding_space):
+    rows = [f"FIFTHROW{number:02d} 已知函数，求函数的取值范围。" for number in range(1, 13)]
+    target = _item(5, "\n\n".join(rows), qtype="fill_in_blank")
+    items = [_item(number, f"PRECEDING{number}") for number in range(1, 5)] + [target, _item(6, "SIXTHSTEM")]
+    tex = _tex(items, paper_type)
+    tex = tex.replace("% MathBank-Question-ID: 5\n",
+                      rf"\par\vspace*{{{preceding_space}}}\par" + "\n% MathBank-Question-ID: 5\n", 1)
+    document, _ = _native_compile(tex, tmp_path)
+    pages = [page.get_text() for page in document]
+    assert len(pages) == 2
+    assert "PRECEDING4" in pages[0] and "FIFTHROW" not in pages[0]
+    assert all(pages[1].count(f"FIFTHROW{number:02d}") == 1 for number in range(1, 13))
+    assert pages[1].index("FIFTHROW12") < pages[1].index("SIXTHSTEM")
+    if paper_type == "exam":
+        old_tex = tex.replace("\\mathbankbeginquestionbody\n\\nointerlineskip\n\\section", "\\section")
+        old_tex = old_tex.replace("\\mathbankbeginquestionbody\n", "").replace("\\mathbankendquestionbody\n", "")
+        baseline, _ = _native_compile(old_tex, tmp_path / "baseline")
+        assert "FIFTHROW01" in baseline[0].get_text() and "FIFTHROW12" in baseline[1].get_text()
+        for number in range(2, 5):
+            label = f"PRECEDING{number}"
+            previous = f"PRECEDING{number - 1}"
+            assert document[0].search_for(label)[0].y0 - document[0].search_for(previous)[0].y0 == pytest.approx(
+                baseline[0].search_for(label)[0].y0 - baseline[0].search_for(previous)[0].y0, abs=.6,
+            )
 
 
 @NATIVE

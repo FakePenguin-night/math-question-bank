@@ -12,7 +12,8 @@ from .export_preflight import assert_tex_image_files
 from .fillin import normalize_fillin_math_wrappers
 from .paper_layout import (
     PAPER_TYPOGRAPHY_BP, SHANGHAI_SCORES, SHANGHAI_TEMPLATE, SOLUTION_LINE_BP,
-    item_solution_space_cm, paper_figure_alignment, shanghai_section_details, solution_space_line_count,
+    item_solution_space_cm, normalize_solution_space_cm, paper_figure_alignment, shanghai_section_details,
+    solution_space_line_count,
 )
 
 from .content_locks import _reference_literal_ranges
@@ -656,6 +657,13 @@ def clean_content_for_latex(
     # general underscore normalization over historical question source here.
     from .fillin_placeholders import normalize_fillin_placeholder_clusters
     text = normalize_fillin_placeholder_clusters(normalize_fillin_math_wrappers(text))
+    # XeTeX treats Han characters as letters in a control word. Terminate the
+    # known blank command before adjacent prose without adding visible space.
+    text = re.sub(
+        r"(?<!\\)(?:\\\\)*\\fillin(?=[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af])",
+        lambda match: match[0] + "{}",
+        text,
+    )
     visual_tokens = set(tikz_blocks)
     text = normalize_school_math_symbols(text, target="latex")
     text = _normalize_display_array_tags(text)
@@ -1007,21 +1015,28 @@ def build_latex_document(
         r"\ifinner\else\ifdim\pagegoal<\maxdimen\ifdim\dimexpr\pagegoal-\pagetotal\relax<\dimen0"
         r"\newpage\fi\fi\fi\endgroup}"
     )
-    # Typeset a graphic question once, preserving its counters, labels and TikZ
+    # Typeset a question once, preserving its counters, labels and TikZ
     # side effects. A body that fits a complete page is emitted as its original
     # box; an oversize body is unboxed so TeX retains its normal break points.
+    # Transfer the surrounding line depths so packaging the body does not
+    # remove the baseline glue between consecutive questions.
     # These streaming commands deliberately do not collect a macro argument:
     # native errors must retain the line of the offending question/figure.
     lines.append(r"\newbox\mathbankquestionbox")
+    lines.append(r"\newdimen\mathbankquestionenddepth")
     lines.append(
         r"\newcommand{\mathbankbeginquestionbody}{\par\begingroup"
-        r"\setbox\mathbankquestionbox=\vbox\bgroup\hsize=\linewidth}"
+        r"\edef\mathbankquestionstartdepth{\the\prevdepth}"
+        r"\setbox\mathbankquestionbox=\vbox\bgroup\hsize=\linewidth"
+        r"\prevdepth=\mathbankquestionstartdepth\relax}"
     )
     lines.append(
-        r"\newcommand{\mathbankendquestionbody}{\par\egroup"
+        r"\newcommand{\mathbankendquestionbody}{\par"
+        r"\global\mathbankquestionenddepth=\prevdepth\egroup"
         r"\dimen0=\dimexpr\ht\mathbankquestionbox+\dp\mathbankquestionbox\relax"
         r"\ifdim\dimen0>\textheight\unvbox\mathbankquestionbox"
-        r"\else\mathbankneedspace{\dimen0}\nointerlineskip\box\mathbankquestionbox\fi\endgroup}"
+        r"\else\mathbankneedspace{\dimen0}\nointerlineskip\box\mathbankquestionbox\fi"
+        r"\endgroup\prevdepth=\mathbankquestionenddepth\relax}"
     )
     # Inside the measured body, join an ordinary stem line to the first
     # detached figure only when the pair can fit even on an empty page.
@@ -1234,11 +1249,7 @@ def build_latex_document(
             else:
                 section_header = f"{'解答题' if q_type == 'detailed_answer' else type_label}：本题共 {count} 小题，共 {sec_score} 分。解答应写出文字说明、证明过程或演算步骤。"
             
-        if not (is_practice or is_quiz):
-            lines.append(f"\\section{{\n  {section_header}\n}}")
-            lines.append("")
-
-        for item in items:
+        for item_index, item in enumerate(items):
             q = item.get("question", {})
             if is_practice:
                 q_type = q.get("question_type", "single_choice")
@@ -1384,9 +1395,14 @@ def build_latex_document(
                 r"|remember\s+picture",
                 cleaned_content + "\n" + fig_body,
             )
-            measure_question_body = bool(fig_body or preserve_inline_images) and not page_aware_body
+            measure_question_body = not page_aware_body
             if measure_question_body:
                 lines.append(r"\mathbankbeginquestionbody")
+            if item_index == 0 and not (is_practice or is_quiz):
+                if measure_question_body:
+                    # The section command supplies its own separation.
+                    lines.append(r"\nointerlineskip")
+                lines.append(f"\\section{{\n  {section_header}\n}}")
             lines.append(f"\\begin{{{env_name}}}{points_arg}")
             if fig_body:
                 choices_part = ""
@@ -1475,16 +1491,21 @@ def build_latex_document(
                 lines.append(r"\mathbankendquestionbody")
 
             # Inject solution space for detailed_answer questions on papers
-            if written_type and not include_answers and not is_practice:
-                space_val = item_solution_space_cm(item, q)
-                space_lines = solution_space_line_count(item)
-                if space_lines:
-                    lines.append(f"\\mathbanksolutionlines{{{space_lines}}}")
-                elif space_val > 0:
-                    remaining_space = max(0.0, space_val - figure_solution_box_height) if (
-                        fig_body and figure_in_solution_box) else space_val
-                    if remaining_space > 0:
-                        lines.append(f"\\mathbanksolutionspace{{{remaining_space:.1f}cm}}")
+            if not include_answers and not is_practice:
+                if written_type:
+                    space_val = item_solution_space_cm(item, q)
+                    space_lines = solution_space_line_count(item)
+                    if space_lines:
+                        lines.append(f"\\mathbanksolutionlines{{{space_lines}}}")
+                    elif space_val > 0:
+                        remaining_space = max(0.0, space_val - figure_solution_box_height) if (
+                            fig_body and figure_in_solution_box) else space_val
+                        if remaining_space > 0:
+                            lines.append(f"\\mathbanksolutionspace{{{remaining_space:.1f}cm}}")
+                else:
+                    space_val = normalize_solution_space_cm(item.get("objective_solution_space"))
+                    if space_val > 0:
+                        lines.append(f"\\mathbanksolutionspace{{{space_val:.1f}cm}}")
 
             if not measure_question_body:
                 lines.append(f"\\end{{{env_name}}}")
@@ -1705,7 +1726,8 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
                     cmd,
                     cwd=temp_dir,
                     capture_output=True,
-                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=LATEX_EXPORT_TIMEOUT_SECONDS,
                     env=build_restricted_tex_environment(temp_dir),
                 )
@@ -1732,7 +1754,8 @@ def compile_tex_to_pdf(tex_content: str, image_paths: list = None) -> tuple:
                     cmd,
                     cwd=temp_dir,
                     capture_output=True,
-                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=LATEX_EXPORT_TIMEOUT_SECONDS,
                     env=build_restricted_tex_environment(temp_dir),
                 )

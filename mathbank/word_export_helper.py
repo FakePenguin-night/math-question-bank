@@ -44,7 +44,7 @@ from mathbank.word_math import (
 from mathbank.question_assets import _mask_literals, image_reference_spans
 from mathbank.paper_layout import (
     SHANGHAI_SCORES, SHANGHAI_TEMPLATE, SOLUTION_LINE_CM, item_solution_space_cm,
-    paper_figure_alignment, shanghai_section_details, solution_space_line_count,
+    normalize_solution_space_cm, paper_figure_alignment, shanghai_section_details, solution_space_line_count,
 )
 from mathbank.processing_timeouts import TIKZ_COMPILE_TIMEOUT_SECONDS, WORD_CONVERSION_TIMEOUT_SECONDS
 
@@ -1653,8 +1653,9 @@ class WordExamBuilder:
                 )
             else:
                 _set_run_font(label.add_run("　暂无答案与解析。"), SMALL_FONT_SIZE)
-        elif is_written_question_type(item.question.get("question_type", "single_choice")) and item.solution_space > 0:
-            figure_height_cm = detached_block_height * 2.54 if item.solution_lines is None else 0.0
+        elif item.solution_space > 0:
+            written_type = is_written_question_type(item.question.get("question_type", "single_choice"))
+            figure_height_cm = detached_block_height * 2.54 if written_type and item.solution_lines is None else 0.0
             remaining = max(0.0, item.solution_space - figure_height_cm)
             step = SOLUTION_LINE_CM if item.solution_lines is not None else 2.0
             # Exact-height blank paragraphs can flow across pages. Paragraph
@@ -2349,7 +2350,9 @@ def _prepare_question(item: dict, uploads_dir: str | Path | None, *, inline_answ
         question_images.extend(str(value) for value in stored
                                if Path(str(value)).name not in answer_only_names)
     question_images.extend(content_images)
-    solution_space = item_solution_space_cm(item, question)
+    written_type = is_written_question_type(question.get("question_type", "single_choice"))
+    solution_space = (item_solution_space_cm(item, question) if written_type
+                      else normalize_solution_space_cm(item.get("objective_solution_space")))
     return PreparedQuestion(
         question=question,
         score=int(item.get("score", 5)),
@@ -2359,7 +2362,7 @@ def _prepare_question(item: dict, uploads_dir: str | Path | None, *, inline_answ
         images=_resolve_image_paths(question_images, uploads_dir),
         answer_images=_resolve_image_paths(answer_images, uploads_dir),
         solution_space=solution_space,
-        solution_lines=solution_space_line_count(item),
+        solution_lines=solution_space_line_count(item) if written_type else None,
     )
 
 

@@ -10,7 +10,10 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from mathbank.database import FIGURE_SIZE_VALUES, Paper, PaperQuestion, Question, get_db
-from mathbank.paper_layout import SHANGHAI_TEMPLATE, normalize_solution_space_cm, paper_question_overrides
+from mathbank.paper_layout import (
+    OBJECTIVE_SPACE_KEYS, SHANGHAI_TEMPLATE, normalize_objective_solution_spaces,
+    normalize_solution_space_cm, paper_question_overrides,
+)
 from mathbank.question_ordering import sequence_mapping
 from mathbank.question_references import export_reference_text, reference_payloads
 from mathbank.question_types import normalize_section_order
@@ -114,6 +117,9 @@ def create_paper_router(
                 meta["solution_space_default"] = normalize_solution_space_cm(
                     payload["solution_space_default"], default={"exam_19": 0, SHANGHAI_TEMPLATE: 4}.get(paper_type, 7),
                 )
+            meta["objective_solution_spaces"] = normalize_objective_solution_spaces(
+                payload.get("objective_solution_spaces", meta.get("objective_solution_spaces"))
+            )
 
             paper = Paper(
                 title=title,
@@ -194,6 +200,9 @@ def create_paper_router(
             if not isinstance(stored_overrides, dict):
                 stored_overrides = {}
             result = paper.to_dict()
+            result["objective_solution_spaces"] = normalize_objective_solution_spaces(
+                stored_meta.get("objective_solution_spaces")
+            )
             if "solution_space_default" in stored_meta:
                 result["solution_space_default"] = normalize_solution_space_cm(
                     stored_meta["solution_space_default"], default={"exam_19": 0, SHANGHAI_TEMPLATE: 4}.get(paper.paper_type, 7),
@@ -262,7 +271,9 @@ class PaperExportValidationError(ValueError):
     """Raised when a paper export request cannot describe a complete paper."""
 
 
-def prepare_paper_export_questions(questions_input, db: Session, get_active_version_code: Callable[[], str]) -> list[dict]:
+def prepare_paper_export_questions(
+    questions_input, db: Session, get_active_version_code: Callable[[], str], *, objective_solution_spaces=None,
+) -> list[dict]:
     """Validate an export cart and hydrate every referenced question in order."""
     if not isinstance(questions_input, list) or not questions_input:
         raise PaperExportValidationError("卷面为空，试卷中至少需要包含一道题目。")
@@ -298,6 +309,7 @@ def prepare_paper_export_questions(questions_input, db: Session, get_active_vers
     if seen_question_ids - set(question_map):
         raise PaperExportValidationError("试卷中包含已删除或不存在的题目。")
 
+    objective_spaces = normalize_objective_solution_spaces(objective_solution_spaces)
     questions_data = []
     for item, question_id in normalized_items:
         question_data = dict(question_map[question_id])
@@ -319,6 +331,9 @@ def prepare_paper_export_questions(questions_input, db: Session, get_active_vers
         except (TypeError, ValueError) as exc:
             raise PaperExportValidationError("试卷中包含无效的题目分值。") from exc
         export_item = {"question": question_data, "score": score}
+        objective_key = OBJECTIVE_SPACE_KEYS.get(question_data.get("question_type", "single_choice"))
+        if objective_key:
+            export_item["objective_solution_space"] = objective_spaces[objective_key]
         try:
             export_item.update(paper_question_overrides(item))
         except ValueError as exc:

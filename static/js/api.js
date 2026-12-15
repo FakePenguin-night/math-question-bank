@@ -924,6 +924,11 @@
                 let end = source.length;
                 for (const match of matches.slice().reverse()) {
                     if (source.slice(match.index + match[0].length, end).trim()) break;
+                    if (/(?:^|[\r\n])[ \t]*[A-DＡ-Ｄ][.．、:：)）]\s*$/.test(source.slice(0, match.index))) {
+                        // Plain OCR option labels also own their following image cluster.
+                        end = source.length;
+                        break;
+                    }
                     const stack = [];
                     const envs = source.slice(0, match.index).matchAll(/\\(begin|end)\{(tabular\*?|tabularx|longtable|tblr|longtblr|talltblr|choices)\}/g);
                     for (const env of envs) {

@@ -99,11 +99,24 @@ def paper_question_overrides(item: dict) -> dict:
 def normalize_solution_space_cm(value, default=0.0) -> float:
     try:
         result = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         result = default
     if not math.isfinite(result):
         result = default
     return round(max(0.0, min(MAX_SOLUTION_SPACE_CM, result)), 1)
+
+
+OBJECTIVE_SPACE_KEYS = {
+    "single_choice": "choice",
+    "multi_choice": "choice",
+    "fill_in_blank": "fill_in_blank",
+}
+
+
+def normalize_objective_solution_spaces(value) -> dict[str, float]:
+    if not isinstance(value, dict):
+        value = {}
+    return {key: normalize_solution_space_cm(value.get(key)) for key in ("choice", "fill_in_blank")}
 
 
 def item_solution_space_cm(item, question) -> float:

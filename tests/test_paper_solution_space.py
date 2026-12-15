@@ -62,6 +62,30 @@ def test_word_long_space_is_exact_height_paragraphs_without_unbreakable_huge_spa
     assert 'QUESTIONMARK2' in '\n'.join(p.text for p in doc.paragraphs)
 
 
+@pytest.mark.skipif(os.environ.get('MATHBANK_TEST_SPACING_NATIVE') != '1', reason='opt-in native XeLaTeX spacing')
+@pytest.mark.parametrize("paper_type", ["exam", "quiz"])
+def test_native_pdf_objective_space_moves_the_following_question(paper_type):
+    import pymupdf
+
+    fillin = question(1, 7)
+    fillin["question"].update(question_type="fill_in_blank", content=r"FILLMARK 算得 \fillin{}。")
+    choice = question(2, 7)
+    choice["question"].update(question_type="single_choice",
+                              content=r"CHOICEMARK \begin{choices}\item 1\item 2\item 3\item 4\end{choices}")
+    positions = []
+    for space in (1, 2.5):
+        for item in (fillin, choice):
+            item["objective_solution_space"] = space
+        tex = build_latex_document("客观题留白", "", paper_type, [fillin, choice, question(3, 0)],
+                                   show_secret=False, show_notice=False)
+        pdf, log = compile_tex_to_pdf(tex)
+        assert pdf, log
+        with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+            assert len(doc) == 1
+            positions.append(doc[0].search_for("QUESTIONMARK3")[0].y0)
+    assert positions[1] - positions[0] == pytest.approx(3 * 72 / 2.54, abs=.2)
+
+
 @pytest.mark.skipif(os.environ.get('MATHBANK_TEST_SPACING_NATIVE')!='1',reason='opt-in native XeLaTeX row height')
 def test_native_pdf_each_added_line_moves_the_next_question_by_the_shared_height():
     import pymupdf
